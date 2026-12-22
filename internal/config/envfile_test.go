@@ -96,7 +96,7 @@ CENTRAL_API_URL=https://old.example/api/agent/ingest
 AGENT_TOKEN=OW2_old
 
 # ADMIN_API_ADDR=:8090      # the control panel, if we ever turn it on
-NEXUS_DSN=user:pw@tcp(10.0.0.5:3306)/ng_system
+VENUE_SETTING=user:pw@tcp(10.0.0.5:3306)/name
 `
 	got := MergeEnv(existing, []EnvVar{
 		{Key: "CENTRAL_API_URL", Value: "https://ow2.example/api/agent/ingest"},
@@ -112,7 +112,7 @@ CENTRAL_API_URL=https://ow2.example/api/agent/ingest
 AGENT_TOKEN=OW2_new
 
 ADMIN_API_ADDR=0.0.0.0:8097
-NEXUS_DSN=user:pw@tcp(10.0.0.5:3306)/ng_system
+VENUE_SETTING=user:pw@tcp(10.0.0.5:3306)/name
 
 # --- Added by the setup page ---
 ENABLE_CACHE=true

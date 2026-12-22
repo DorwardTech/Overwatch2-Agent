@@ -39,8 +39,6 @@ import (
 	"time"
 
 	"overwatch/agent/internal/config"
-	"overwatch/agent/internal/legacy/lasertag"
-	"overwatch/agent/internal/legacy/nexus"
 	"overwatch/agent/internal/ozone"
 	"overwatch/agent/internal/ozonelib"
 	"overwatch/agent/internal/push"
@@ -186,7 +184,6 @@ func (s *Server) handler(done context.CancelFunc) http.Handler {
 	mux.HandleFunc("/api/config", s.guard(s.handleConfig))
 	mux.HandleFunc("/api/test/central", s.guard(s.handleTestCentral))
 	mux.HandleFunc("/api/test/gameserver", s.guard(s.handleTestGameServer))
-	mux.HandleFunc("/api/test/legacy", s.guard(s.handleTestLegacy))
 	mux.HandleFunc("/api/discover", s.guard(s.handleDiscover))
 	mux.HandleFunc("/api/service", s.guard(s.handleService))
 	mux.HandleFunc("/api/log", s.guard(s.handleLog))
@@ -300,14 +297,10 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 type settings struct {
 	CentralURL      string `json:"CENTRAL_API_URL"`
 	Token           string `json:"AGENT_TOKEN"`
-	Mode            string `json:"AGENT_MODE"`
 	OzoneHost       string `json:"OZONE_WS_HOST"`
 	OzonePort       string `json:"OZONE_WS_PORT"`
 	OzoneSID        string `json:"OZONE_SID"`
 	OzoneArena      string `json:"OZONE_ARENA"`
-	NexusDSN        string `json:"NEXUS_DSN"`
-	LasertagURL     string `json:"LASERTAG_URL"`
-	GameSync        string `json:"GAME_SYNC_INTERVAL"`
 	ResultsEnabled  string `json:"ENABLE_GAME_RESULTS"`
 	CacheEnabled    string `json:"ENABLE_CACHE"`
 	ProxyEnabled    string `json:"ENABLE_PROXY"`
@@ -325,14 +318,10 @@ func (s settings) vars() []config.EnvVar {
 	return []config.EnvVar{
 		{Key: "CENTRAL_API_URL", Value: s.CentralURL},
 		{Key: "AGENT_TOKEN", Value: s.Token},
-		{Key: "AGENT_MODE", Value: s.modeWord()},
 		{Key: "OZONE_WS_HOST", Value: s.hostWord()},
 		{Key: "OZONE_WS_PORT", Value: s.OzonePort},
 		{Key: "OZONE_SID", Value: strings.TrimSpace(s.OzoneSID)},
 		{Key: "OZONE_ARENA", Value: strings.TrimSpace(s.OzoneArena)},
-		{Key: "NEXUS_DSN", Value: s.NexusDSN},
-		{Key: "LASERTAG_URL", Value: s.LasertagURL},
-		{Key: "GAME_SYNC_INTERVAL", Value: s.GameSync},
 		{Key: "ENABLE_GAME_RESULTS", Value: s.ResultsEnabled},
 		{Key: "ENABLE_CACHE", Value: s.CacheEnabled},
 		{Key: "ENABLE_PROXY", Value: s.ProxyEnabled},
@@ -344,6 +333,13 @@ func (s settings) vars() []config.EnvVar {
 		{Key: "IDLE_POLL_INTERVAL", Value: s.IdlePoll},
 		{Key: "SLOW_POLL_INTERVAL", Value: s.SlowPoll},
 		{Key: "HEALTH_ADDR", Value: s.HealthAddr},
+		// Settings of the Nexus support removed in 1.13.0. Blank puts a line
+		// left by an older version behind a comment: AGENT_MODE=legacy would
+		// stop the agent, and the rest would only confuse the next reader.
+		{Key: "AGENT_MODE"},
+		{Key: "NEXUS_DSN"},
+		{Key: "LASERTAG_URL"},
+		{Key: "GAME_SYNC_INTERVAL"},
 	}
 }
 
@@ -362,22 +358,7 @@ func (s settings) validate() []string {
 	if strings.ContainsAny(s.Token, "\"' \t") {
 		problems = append(problems, "The site token contains a space or a quote mark — copy it again, without the surrounding text.")
 	}
-	// Which of the two data sources is configured decides which fields are
-	// required. A Nexus venue has no O-Zone server to name, so demanding a game
-	// server address there is not a safety net — it is a form the operator
-	// cannot submit at all.
-	if s.legacy() {
-		if strings.TrimSpace(s.NexusDSN) == "" {
-			problems = append(problems, "The Nexus database connection is required in legacy mode.")
-		} else if problem := nexusDSNProblem(s.NexusDSN); problem != "" {
-			problems = append(problems, problem)
-		}
-		if strings.TrimSpace(s.LasertagURL) == "" {
-			problems = append(problems, "The management app address is required in legacy mode.")
-		} else if problem := lasertagURLProblem(s.LasertagURL); problem != "" {
-			problems = append(problems, problem)
-		}
-	} else if strings.TrimSpace(s.OzoneHost) == "" {
+	if strings.TrimSpace(s.OzoneHost) == "" {
 		problems = append(problems, "The game server address is required: its address on the venue network, or auto.")
 	}
 	// The site and arena only narrow auto's choice, and the page parks them when
@@ -398,11 +379,7 @@ func (s settings) validate() []string {
 		{"The fast poll interval", s.PollInterval},
 		{"The idle poll interval", s.IdlePoll},
 		{"The slow poll interval", s.SlowPoll},
-	}
-	if s.legacy() {
-		numbers = append(numbers, struct{ name, value string }{"The game sync interval", s.GameSync})
-	} else {
-		numbers = append(numbers, struct{ name, value string }{"The game server port", s.OzonePort})
+		{"The game server port", s.OzonePort},
 	}
 	for _, f := range numbers {
 		if f.value != "" && !allDigits(f.value) {
@@ -444,81 +421,6 @@ func (s settings) hostWord() string {
 		return "auto"
 	}
 	return s.OzoneHost
-}
-
-// legacy reports whether the page is configuring a Nexus venue rather than an
-// O-Zone one. The agent's own default is "ozone" when AGENT_MODE is unset, so
-// anything that is not the legacy word is the O-Zone path — the same reading
-// config.Load does.
-func (s settings) legacy() bool {
-	return strings.EqualFold(strings.TrimSpace(s.Mode), "legacy")
-}
-
-// modeWord is the mode as it gets written to the file: always one of the two
-// words, never blank. The agent would read a missing AGENT_MODE as "ozone"
-// anyway, but a file that says which system the venue runs is one an operator
-// can answer questions from without knowing what the default is.
-func (s settings) modeWord() string {
-	if s.legacy() {
-		return "legacy"
-	}
-	return "ozone"
-}
-
-// nexusDSNProblem describes what is wrong with a Nexus connection string, or
-// returns "" when there is nothing wrong with it.
-//
-// This is the one field on the page nobody can be expected to compose from
-// memory, and the driver's error for a malformed one arrives much later and
-// says very little. So check the shape here, where it can be said plainly, and
-// name the piece that is missing rather than the syntax that is wrong.
-func nexusDSNProblem(dsn string) string {
-	dsn = strings.TrimSpace(dsn)
-	if strings.HasPrefix(dsn, "mysql://") {
-		return `Remove the "mysql://" from the front of the Nexus connection — it should read user:password@tcp(host:3306)/ng_system`
-	}
-	at := strings.LastIndex(dsn, "@")
-	if at < 0 {
-		return "The Nexus connection is missing its @ — it should read user:password@tcp(host:3306)/ng_system"
-	}
-	if strings.TrimSpace(dsn[:at]) == "" {
-		return "The Nexus connection is missing the username and password before the @."
-	}
-	rest := dsn[at+1:]
-	if !strings.HasPrefix(rest, "tcp(") || !strings.Contains(rest, ")") {
-		return "The Nexus connection needs the server in tcp(...) — it should read user:password@tcp(host:3306)/ng_system"
-	}
-	if !strings.Contains(rest[strings.Index(rest, ")"):], "/") {
-		return "The Nexus connection is missing the database name after the server — it usually ends in /ng_system"
-	}
-	return ""
-}
-
-// lasertagURLProblem describes what is wrong with a management app address, or
-// returns "" when there is nothing wrong with it. It is the base of the app,
-// not one of its pages, because the agent appends its own paths to it.
-func lasertagURLProblem(raw string) string {
-	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "That does not look like a web address. It should look like http://192.168.0.50/lasertag"
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "The management app address must start with http:// or https://"
-	}
-	if u.Host == "" {
-		return "The management app address is missing the server name — it should look like http://192.168.0.50/lasertag"
-	}
-	if u.User != nil {
-		return "Remove the username and password from the management app address."
-	}
-	if strings.HasSuffix(u.Path, "/") {
-		return "Remove the trailing slash from the management app address — it should end at the folder, like http://192.168.0.50/lasertag"
-	}
-	if strings.Contains(u.Path, ".php") {
-		return "The management app address is the folder the app lives in, not one of its pages — it should look like http://192.168.0.50/lasertag"
-	}
-	return ""
 }
 
 // centralURLProblem describes what is wrong with an Overwatch address, or
@@ -1161,66 +1063,6 @@ func plural(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-// handleTestLegacy is the Nexus venue's equivalent of the game server test: it
-// proves the database connection and the management app in one press, because
-// legacy mode needs both and a venue with one of them working is not set up.
-//
-// Both are reported separately. "It didn't work" is not a useful answer when
-// there are two answers, and the two failures have completely different fixes —
-// one is a database grant, the other is a web server.
-func (s *Server) handleTestLegacy(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		DSN string `json:"dsn"`
-		URL string `json:"url"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	dsn, rawURL := strings.TrimSpace(in.DSN), strings.TrimSpace(in.URL)
-	if dsn == "" || rawURL == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": "Fill in the Nexus connection and the management app address first."})
-		return
-	}
-	if problem := nexusDSNProblem(dsn); problem != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": problem})
-		return
-	}
-	if problem := lasertagURLProblem(rawURL); problem != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": problem})
-		return
-	}
-
-	// The page must answer while the operator is still looking at it, and a
-	// database on a wrong address fails by not answering at all.
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-
-	var problems []string
-	if err := pingNexus(ctx, dsn); err != nil {
-		problems = append(problems, "The Nexus database did not answer: "+networkAdvice(err))
-	}
-	if err := lasertag.New(rawURL).Health(ctx); err != nil {
-		problems = append(problems, "The management app did not answer: "+networkAdvice(err))
-	}
-	if len(problems) > 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": strings.Join(problems, " ")})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Connected to the Nexus database and the management app."})
-}
-
-// pingNexus opens the database, asks it one question and closes it again. The
-// connection is not kept: this is a test, and the agent opens its own.
-func pingNexus(ctx context.Context, dsn string) error {
-	db, err := nexus.Open(dsn)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	return db.Ping(ctx)
-}
-
 // networkAdvice turns a dial error into something an operator can act on.
 func networkAdvice(err error) string {
 	text := err.Error()
@@ -1233,10 +1075,6 @@ func networkAdvice(err error) string {
 		return "it did not answer in time. Check the address, the network, and any firewall in between."
 	case strings.Contains(text, "certificate"):
 		return "the secure connection could not be verified. Check the address is the real Overwatch server."
-	case strings.Contains(text, "Access denied"):
-		return "the username or password was rejected. Check the account, and that it is allowed to connect from this machine."
-	case strings.Contains(text, "Unknown database"):
-		return "that database name does not exist on the server. Check the name after the last / — it is usually ng_system."
 	default:
 		return text
 	}

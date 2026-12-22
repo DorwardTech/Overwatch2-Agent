@@ -6,6 +6,15 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.13.0] — 2026-12-22
+
+The agent no longer supports the older Nexus system. There is nothing to set up at other venues. Docker venues pull the 1.13.0 image; Windows venues run the 1.13.0 installer.
+
+### Removed
+
+- **Nexus (legacy) venues are no longer supported.** An agent still set to `AGENT_MODE=legacy` stops when it starts, with a message saying why. Don't update the agent at a Nexus venue.
+- **The Nexus choice in the Windows setup page.** The page no longer asks which system the venue runs.
+
 ## [1.12.4] — 2026-12-22
 
 Fixes for venues on the older Nexus system, and for the list of game modes. There is nothing to set up. Docker venues pull the 1.12.4 image; Windows venues run the 1.12.4 installer.

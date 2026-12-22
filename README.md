@@ -11,10 +11,6 @@ access to the O-Zone server — no inbound ports, except UDP `12106` for auto
 discovery and the report-only listener (see
 [Finding O-Zone automatically](#finding-o-zone-automatically)).
 
-> **Running a legacy (Nexus) venue?** Set `AGENT_MODE=legacy` and see
-> [LEGACY.md](LEGACY.md) — the same agent reads games from the Nexus MySQL
-> database and live pack state from the on-box lasertag app instead of O-Zone.
-
 ## Quick start (Docker)
 
 ```bash
@@ -82,9 +78,8 @@ never on it.
 |---|---|---|---|
 | `CENTRAL_API_URL` | ✅ | — | Full ingest endpoint, e.g. `https://ow2.lasertag.net.au/api/agent/ingest` |
 | `AGENT_TOKEN` | ✅ | — | This venue's token (`OW2_<id>_<secret>`), issued from the Sites screen |
-| `AGENT_MODE` | | `ozone` | Which system this venue runs: `ozone`, or `legacy` for a Nexus venue |
-| `OZONE_WS_HOST` | | `127.0.0.1` | O-Zone server host (ozone mode): its LAN IP, or `auto` to find it from its LAN announcement (see [Finding O-Zone automatically](#finding-o-zone-automatically)). O-Zone is a separate appliance, so never `localhost` or `host.docker.internal` |
-| `OZONE_WS_PORT` | | `12113` | O-Zone WebSocket port (ozone mode) |
+| `OZONE_WS_HOST` | | `127.0.0.1` | O-Zone server host: its LAN IP, or `auto` to find it from its LAN announcement (see [Finding O-Zone automatically](#finding-o-zone-automatically)). O-Zone is a separate appliance, so never `localhost` or `host.docker.internal` |
+| `OZONE_WS_PORT` | | `12113` | O-Zone WebSocket port |
 | `OZONE_SID` | | — | Auto mode only: use only the server announcing this site id (1–10 digits, compared as a number). Ignored, with a log line, with a fixed host |
 | `OZONE_ARENA` | | — | Auto mode only: use only this arena (0–255), compared exactly as the server announces it. Ignored, with a log line, with a fixed host |
 | `OZONE_LIB_PORT` | | `12106` | UDP port the announcement arrives on (advanced) |
@@ -92,9 +87,6 @@ never on it.
 | `PRINT_SERVER_ABSENT_AFTER` | | `3` | Failed connections to the print server in a row, spread over at least 10 minutes, after which it is treated as absent: results and cache refresh pause, and it is checked again only between games (see [A game server without a print server](#a-game-server-without-a-print-server)). `0` turns this off |
 | `PRINT_SERVER_RECHECK_MAX` | | `900` | Longest wait, in seconds, between checks of a print server treated as absent (kept between `60` and `3600`) |
 | `PRINT_SERVER_KEEP_OPEN` | | `true` | Keep one connection to the print server open, between games and through them, instead of connecting for each piece of work (see [The print-server connection](#the-print-server-connection)). `false` connects and disconnects as before 1.11.0 |
-| `NEXUS_DSN` | legacy | — | Nexus database, `user:password@tcp(host:3306)/ng_system`. Read-only account |
-| `LASERTAG_URL` | legacy | — | On-box management app, at the folder it lives in — no trailing slash |
-| `GAME_SYNC_INTERVAL` | | `30` | Seconds between collections of finished Nexus games (legacy mode) |
 | `POLL_INTERVAL` | | `5` | Seconds between fast polls (server state + active packs) |
 | `SLOW_POLL_INTERVAL` | | `60` | Seconds between slow polls (teams, games, licences) |
 | `BUFFER_MAX` | | `2000` | Max telemetry batches buffered while central is unreachable |

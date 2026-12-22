@@ -29,7 +29,6 @@ import (
 
 	"overwatch/agent/internal/app"
 	"overwatch/agent/internal/config"
-	legacyapp "overwatch/agent/internal/legacy/app"
 	"overwatch/agent/internal/logfile"
 	"overwatch/agent/internal/platform"
 	"overwatch/agent/internal/version"
@@ -229,18 +228,7 @@ func runLoaded(ctx context.Context, cfg config.Config) int {
 		}
 	}()
 
-	if cfg.Mode == "legacy" {
-		log.Printf("[agent] legacy (Nexus) mode: %s + %s", config.RedactDSN(cfg.NexusDSN), cfg.LasertagURL)
-		legacy, err := legacyapp.New(cfg)
-		if err != nil {
-			log.Printf("[agent] legacy startup error: %v", err)
-			close(done)
-			return exitFailure
-		}
-		legacy.Run(ctx)
-	} else {
-		app.New(cfg).Run(ctx)
-	}
+	app.New(cfg).Run(ctx)
 	close(done)
 	log.Println("[agent] stopped")
 	return exitOK
