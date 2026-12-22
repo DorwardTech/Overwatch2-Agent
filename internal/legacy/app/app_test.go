@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 
@@ -35,12 +36,15 @@ func (f *fakeNexus) GameResults(_ context.Context, id int) ([]translate.PlayerAg
 }
 
 type fakeLasertag struct {
-	packs  []lasertag.PackLive
-	status lasertag.ServerStatus
+	packs     []lasertag.PackLive
+	status    lasertag.ServerStatus
+	statusErr error
 }
 
 func (f *fakeLasertag) PacksLive(context.Context) ([]lasertag.PackLive, error) { return f.packs, nil }
-func (f *fakeLasertag) Status(context.Context) (lasertag.ServerStatus, error)  { return f.status, nil }
+func (f *fakeLasertag) Status(context.Context) (lasertag.ServerStatus, error) {
+	return f.status, f.statusErr
+}
 
 type capturePusher struct {
 	mu        sync.Mutex
@@ -67,12 +71,12 @@ func (c *capturePusher) PushGameResults(n int, data map[string]any) error {
 // --- tests ---
 
 func TestPollTelemetryPushesTranslatedBatch(t *testing.T) {
-	r := 4
+	r, inProgress := 4, 4
 	lt := &fakeLasertag{
 		packs: []lasertag.PackLive{
 			{PackID: 1, Online: true, Playing: true, State: 6, Scraped: lasertag.ScrapedPack{Resets: &r}},
 		},
-		status: lasertag.ServerStatus{ServerMode: 3, GameID: 42, Elapsed: 12, Duration: 600},
+		status: lasertag.ServerStatus{ServerMode: &inProgress, GameID: 42, Elapsed: 12, Duration: 600},
 	}
 	push := &capturePusher{}
 	a := newWithDeps(config.Config{}, &fakeNexus{}, lt, push)
@@ -94,6 +98,29 @@ func TestPollTelemetryPushesTranslatedBatch(t *testing.T) {
 	}
 	if _, hasBattery := pack["BATT_MV"]; hasBattery {
 		t.Error("legacy pack must not carry battery voltage")
+	}
+}
+
+func TestPollTelemetryStillSendsPacksWhenStatusFails(t *testing.T) {
+	lt := &fakeLasertag{
+		packs:     []lasertag.PackLive{{PackID: 1, Online: true}},
+		statusErr: errors.New("database down"),
+	}
+	push := &capturePusher{}
+	newWithDeps(config.Config{}, &fakeNexus{}, lt, push).pollTelemetry(context.Background())
+
+	if len(push.telemetry) != 1 {
+		t.Fatalf("expected 1 telemetry push, got %d", len(push.telemetry))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(push.telemetry[0], &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload["packs"].([]any)) != 1 {
+		t.Errorf("packs = %v, want the one read", payload["packs"])
+	}
+	if state, present := payload["server_state"]; present {
+		t.Errorf("server_state = %v, want it left out", state)
 	}
 }
 

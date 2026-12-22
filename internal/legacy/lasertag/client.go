@@ -126,22 +126,85 @@ func (c *Client) PacksLive(ctx context.Context) ([]PackLive, error) {
 
 // ServerStatus is the current game/server state from control.php?action=status.
 type ServerStatus struct {
-	OK          bool   `json:"ok"`
-	ServerMode  int    `json:"server_mode"`
-	GameID      int    `json:"game_id"`
-	Profile     string `json:"profile"`
-	GameName    string `json:"game_name"`
-	Elapsed     int    `json:"server_elapsed"`
-	Duration    int    `json:"duration"`
-	Players     int    `json:"players"`
-	PacksOnline int    `json:"packs_online"`
+	// ServerMode is the Nexus server mode, nil when the app could not read it
+	// from the server (its COM bridge is down).
+	ServerMode *int
+	// GameID is the last game the server ran. It stays at that game until the
+	// next one starts, so it does not say that a game is on.
+	GameID int
+	// CurrentGame and SelectedProfile are the names of that game and of the
+	// game picked to play next.
+	CurrentGame     string
+	SelectedProfile string
+	// Elapsed and Duration are the current game's, in seconds; 0 when the app
+	// reports none.
+	Elapsed  int
+	Duration int
+}
+
+// statusResponse is the raw status envelope. Everything but ok sits under
+// state, and numbers the app reads straight from MySQL can arrive as strings.
+type statusResponse struct {
+	OK    bool       `json:"ok"`
+	Error string     `json:"error"`
+	State *rawStatus `json:"state"`
+}
+
+type rawStatus struct {
+	Error             string          `json:"error"`
+	ServerMode        json.RawMessage `json:"server_mode"`
+	CurrentGameID     json.RawMessage `json:"current_game_id"`
+	CurrentGame       rawGame         `json:"current_game"`
+	SelectedProfile   rawGame         `json:"selected_profile"`
+	EffectiveDuration json.RawMessage `json:"effective_duration"`
+	LiveDuration      json.RawMessage `json:"live_duration"`
+	ElapsedSeconds    json.RawMessage `json:"game_elapsed_seconds"`
+}
+
+// rawGame is the part of a game or profile row the agent uses; both rows name
+// it the same way. The app sends null or false when there is no row.
+type rawGame struct {
+	Name string
+}
+
+func (g *rawGame) UnmarshalJSON(b []byte) error {
+	var row struct {
+		Name json.RawMessage `json:"Profile_Description"`
+	}
+	if len(b) > 0 && b[0] == '{' {
+		if err := json.Unmarshal(b, &row); err != nil {
+			return err
+		}
+	}
+	g.Name = lenientString(row.Name)
+	return nil
 }
 
 // Status fetches the live server/game status (light=1 skips the tasklist shell-out).
 func (c *Client) Status(ctx context.Context) (ServerStatus, error) {
-	var s ServerStatus
-	err := c.getJSON(ctx, "/api/control.php?action=status&light=1", &s)
-	return s, err
+	var body statusResponse
+	if err := c.getJSON(ctx, "/api/control.php?action=status&light=1", &body); err != nil {
+		return ServerStatus{}, err
+	}
+	if !body.OK {
+		return ServerStatus{}, fmt.Errorf("lasertag status: %s", body.Error)
+	}
+	if body.State == nil {
+		return ServerStatus{}, fmt.Errorf("lasertag status: the reply has no state")
+	}
+	st := body.State
+	if st.Error != "" {
+		return ServerStatus{}, fmt.Errorf("lasertag status: %s", st.Error)
+	}
+
+	return ServerStatus{
+		ServerMode:      lenientInt(st.ServerMode),
+		GameID:          firstInt(st.CurrentGameID),
+		CurrentGame:     st.CurrentGame.Name,
+		SelectedProfile: st.SelectedProfile.Name,
+		Elapsed:         firstInt(st.ElapsedSeconds),
+		Duration:        firstInt(st.EffectiveDuration, st.LiveDuration),
+	}, nil
 }
 
 // Health reports whether the app and its database connections are up.

@@ -30,6 +30,16 @@ func lenientInt(raw json.RawMessage) *int {
 	return nil
 }
 
+// firstInt is the first of the values that holds a number, or 0 when none does.
+func firstInt(raws ...json.RawMessage) int {
+	for _, raw := range raws {
+		if n := lenientInt(raw); n != nil {
+			return *n
+		}
+	}
+	return 0
+}
+
 // lenientString parses a JSON value that may be a string or null.
 func lenientString(raw json.RawMessage) string {
 	if len(raw) == 0 || string(raw) == "null" {

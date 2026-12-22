@@ -63,13 +63,23 @@ func TestPacksLiveErrorEnvelope(t *testing.T) {
 	}
 }
 
+// The shape the app sends: everything under state, with the numbers it reads
+// straight from MySQL as strings.
+const statusReply = `{"ok":true,"state":{
+	"selected_profile_id":7,
+	"selected_profile":{"Profile_ID":"7","Profile_Description":"Solo","Duration":"600"},
+	"current_game_id":23331,
+	"current_game":{"Game_ID":"23331","Profile_Description":"TDM","Duration":"720","Server_Elapsed":"42","Players":"8"},
+	"is_running":true,"server_mode":4,"server_mode_name":"GAME_IN_PROGRESS",
+	"live_duration":720,"effective_duration":720,"game_elapsed_seconds":42,"game_remaining_seconds":678}}`
+
 func TestStatusAndHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/health.php":
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		case r.URL.Query().Get("action") == "status":
-			_, _ = w.Write([]byte(`{"ok":true,"server_mode":6,"game_id":23331,"game_name":"TDM","server_elapsed":42,"duration":720,"players":8,"packs_online":10}`))
+			_, _ = w.Write([]byte(statusReply))
 		default:
 			http.Error(w, "nope", 404)
 		}
@@ -84,9 +94,44 @@ func TestStatusAndHealth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	if s.ServerMode != 6 || s.GameID != 23331 || s.Elapsed != 42 {
+	if s.ServerMode == nil || *s.ServerMode != 4 {
+		t.Fatalf("server mode = %v, want 4", s.ServerMode)
+	}
+	if s.GameID != 23331 || s.Elapsed != 42 || s.Duration != 720 || s.CurrentGame != "TDM" || s.SelectedProfile != "Solo" {
 		t.Fatalf("status parsed wrong: %+v", s)
 	}
+}
+
+func TestStatusWithNothingRunning(t *testing.T) {
+	s, err := statusFrom(t, `{"ok":true,"state":{"selected_profile":null,"current_game_id":0,"current_game":false,
+		"server_mode":null,"live_duration":null,"effective_duration":null,"game_elapsed_seconds":null}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s != (ServerStatus{}) {
+		t.Fatalf("status = %+v, want nothing set", s)
+	}
+}
+
+func TestStatusErrors(t *testing.T) {
+	for name, body := range map[string]string{
+		"not ok":            `{"ok":false,"error":"no"}`,
+		"no state":          `{"ok":true,"server_mode":4}`,
+		"database not read": `{"ok":true,"state":{"error":"database down"}}`,
+	} {
+		if _, err := statusFrom(t, body); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func statusFrom(t *testing.T, body string) (ServerStatus, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	return New(srv.URL).Status(context.Background())
 }
 
 func TestHealthNotOK(t *testing.T) {

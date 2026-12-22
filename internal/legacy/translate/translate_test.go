@@ -8,19 +8,67 @@ import (
 	"overwatch/agent/internal/legacy/lasertag"
 )
 
+func mode(n int) *int { return &n }
+
 func TestServerModeMapping(t *testing.T) {
+	want := map[int]int{
+		0: 0,       // startup
+		1: 1,       // idle
+		2: 2,       // game loaded, waiting to start
+		3: 3,       // start request
+		4: 6,       // game in progress
+		5: 8, 6: 8, // abort
+		7: 7, 8: 7, // finish
+		9:  9,        // history
+		10: 8, 11: 8, // emergency
+		12: 10,         // game change
+		13: 11, 14: 11, // shutdown
+	}
+	for nexus, ozone := range want {
+		if got, ok := ServerMode(nexus); !ok || got != ozone {
+			t.Errorf("ServerMode(%d) = %d, %v, want %d", nexus, got, ok, ozone)
+		}
+	}
+	for _, unknown := range []int{-1, 15} {
+		if got, ok := ServerMode(unknown); ok {
+			t.Errorf("ServerMode(%d) = %d, want it reported as unknown", unknown, got)
+		}
+	}
+}
+
+func TestServerStateIsLeftOutWhenTheModeIsUnknown(t *testing.T) {
+	packs := []lasertag.PackLive{{PackID: 1, Online: true}, {PackID: 2}}
+	for _, m := range []*int{nil, mode(99)} {
+		out := TelemetryPayload(1, time.Unix(1700000000, 0), packs, lasertag.ServerStatus{ServerMode: m, GameID: 42}, nil)
+		if state, present := out["server_state"]; present {
+			t.Errorf("server_state = %v, want it left out", state)
+		}
+		if len(out["packs"].([]map[string]any)) != 2 {
+			t.Error("the packs must still be sent")
+		}
+		if got := out["agent"].(map[string]any)["packs_online"]; got != 1 {
+			t.Errorf("packs_online = %v, want 1", got)
+		}
+	}
+}
+
+// The current game stays the last one played until the next starts.
+func TestGameNameAndTimeBetweenGames(t *testing.T) {
+	status := lasertag.ServerStatus{GameID: 42, CurrentGame: "Played", SelectedProfile: "Next", Elapsed: 100, Duration: 600}
 	cases := []struct {
-		nexusMode, gameID, want int
+		nexus     int
+		name      string
+		remaining int
 	}{
-		{3, 100, ozoneModeInProgress}, // running
-		{7, 100, ozoneModeFinished},   // finished
-		{5, 100, ozoneModeInProgress}, // abort → still treated active (has game)
-		{0, 0, ozoneModeIdle},         // no game
-		{1, 0, ozoneModeIdle},         // idle mode, no game
+		{2, "Next", 0},
+		{4, "Played", 500},
+		{8, "Played", 0},
 	}
 	for _, c := range cases {
-		if got := ServerMode(c.nexusMode, c.gameID); got != c.want {
-			t.Errorf("ServerMode(%d,%d) = %d, want %d", c.nexusMode, c.gameID, got, c.want)
+		status.ServerMode = mode(c.nexus)
+		srv := TelemetryPayload(1, time.Unix(1700000000, 0), nil, status, nil)["server_state"].(map[string]any)
+		if srv["DESCRIPTION"] != c.name || srv["GAMETIME"] != c.remaining {
+			t.Errorf("mode %d: name %v, time %v, want %s and %d", c.nexus, srv["DESCRIPTION"], srv["GAMETIME"], c.name, c.remaining)
 		}
 	}
 }
@@ -31,7 +79,7 @@ func TestTelemetryPayloadOmitsUnavailableMetrics(t *testing.T) {
 		{PackID: 1, TeamID: 0, Online: true, Playing: true, State: 6, Allocated: true,
 			Scraped: lasertag.ScrapedPack{Resets: &r}},
 	}
-	status := lasertag.ServerStatus{ServerMode: 3, GameID: 42, Elapsed: 10, Duration: 600}
+	status := lasertag.ServerStatus{ServerMode: mode(4), GameID: 42, Elapsed: 10, Duration: 600}
 
 	out := TelemetryPayload(7, time.Unix(1700000000, 0), packs, status, map[int]string{1: "Batman"})
 
@@ -81,7 +129,7 @@ func TestGameTimeIsTheTimeRemaining(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			status := lasertag.ServerStatus{ServerMode: 3, GameID: 42, Elapsed: c.elapsed, Duration: c.duration}
+			status := lasertag.ServerStatus{ServerMode: mode(4), GameID: 42, Elapsed: c.elapsed, Duration: c.duration}
 			if got := TimeRemaining(status); got != c.want {
 				t.Fatalf("TimeRemaining(elapsed %d, duration %d) = %d, want %d", c.elapsed, c.duration, got, c.want)
 			}

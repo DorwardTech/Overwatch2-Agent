@@ -6,6 +6,16 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.12.4] — 2026-12-22
+
+Fixes for venues on the older Nexus system, and for the list of game modes. There is nothing to set up. Docker venues pull the 1.12.4 image; Windows venues run the 1.12.4 installer.
+
+### Fixed
+
+- **Nexus venues now show what the server is doing.** Overwatch showed these venues as idle, with no game name or time left, even while a game was being played. The Live page now shows when a game is loaded, starting, in progress, finished or aborted, with its name, number and time left.
+- **When a Nexus server's state can't be read, Overwatch is no longer told that it is idle.** The packs' readings are still sent.
+- **The game server's list of game modes now reaches Overwatch.** The agent was looking for it in the wrong place, so it never sent one.
+
 ## [1.12.3] — 2026-12-22
 
 A security update. There is nothing to set up. Docker venues pull the 1.12.3 image; Windows venues run the 1.12.3 installer.
