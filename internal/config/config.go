@@ -48,12 +48,18 @@ type Config struct {
 	PackIRBufferFile string // spill unsent IR readings here across restarts ("" disables)
 
 	// Print-server cache + idle-gating (ported from the Lattice ozone-agent).
-	MsgBusEnabled   bool          // consume the External Message Bus for game state
-	OzoneMsgBusPort string        // O-Zone External Message Bus port
-	CacheEnabled    bool          // maintain the local verbatim game cache
-	CacheDir        string        // on-disk cache location
-	CacheRetention  time.Duration // prune cached games older than this
-	GameFinishDelay time.Duration // wait after game-finish before touching the print server
+	MsgBusEnabled   bool   // consume the External Message Bus for game state
+	OzoneMsgBusPort string // O-Zone External Message Bus port
+	// BusEventsEnabled keeps what the message bus announces, sends it to
+	// central and serves it on the admin API. It only listens, and is apart
+	// from MsgBusEnabled, which also lets the bus decide when the print
+	// server may be used.
+	BusEventsEnabled bool
+	BusEventsFile    string        // keeps the events across restarts ("" disables)
+	CacheEnabled     bool          // maintain the local verbatim game cache
+	CacheDir         string        // on-disk cache location
+	CacheRetention   time.Duration // prune cached games older than this
+	GameFinishDelay  time.Duration // wait after game-finish before touching the print server
 
 	// Print-server presence: after PrintServerAbsentAfter consecutive failed
 	// dials (spread over at least 10 minutes) the print server is treated as
@@ -165,10 +171,13 @@ func Load() (Config, error) {
 		// keep their current behaviour until a venue is rolled onto the cache.
 		MsgBusEnabled:   envBool("ENABLE_MSG_BUS", false),
 		OzoneMsgBusPort: env("OZONE_MSG_BUS_PORT", "12111"),
-		CacheEnabled:    envBool("ENABLE_CACHE", false),
-		CacheDir:        env("CACHE_DIR", platform.DefaultCacheDir()),
-		CacheRetention:  time.Duration(envInt("CACHE_RETENTION_HOURS", 24)) * time.Hour,
-		GameFinishDelay: time.Duration(envInt("GAME_FINISH_DELAY", 15)) * time.Second,
+		// On by default: listening asks nothing of the game server.
+		BusEventsEnabled: envBool("ENABLE_BUS_EVENTS", true),
+		BusEventsFile:    env("BUS_EVENTS_FILE", platform.DefaultBusEventsFile()),
+		CacheEnabled:     envBool("ENABLE_CACHE", false),
+		CacheDir:         env("CACHE_DIR", platform.DefaultCacheDir()),
+		CacheRetention:   time.Duration(envInt("CACHE_RETENTION_HOURS", 24)) * time.Hour,
+		GameFinishDelay:  time.Duration(envInt("GAME_FINISH_DELAY", 15)) * time.Second,
 
 		PrintServerAbsentAfter: envInt("PRINT_SERVER_ABSENT_AFTER", 3),
 		PrintServerRecheckMax:  time.Duration(envInt("PRINT_SERVER_RECHECK_MAX", 900)) * time.Second,

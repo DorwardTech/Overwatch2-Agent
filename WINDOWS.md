@@ -38,7 +38,7 @@ server is a separate appliance that never runs the agent; see
    > release before running it:
    >
    > ```powershell
-   > Get-FileHash .\overwatch-agent_1.14.0_windows_setup.exe -Algorithm SHA256
+   > Get-FileHash .\overwatch-agent_1.15.0_windows_setup.exe -Algorithm SHA256
    > ```
 
    The installer copies the agent to `C:\Program Files\Overwatch Agent\` and
@@ -101,7 +101,7 @@ the identical agent:
    check it against `SHA256SUMS.txt` from the same release:
 
    ```powershell
-   Get-FileHash .\overwatch-agent_1.14.0_windows_amd64.zip -Algorithm SHA256
+   Get-FileHash .\overwatch-agent_1.15.0_windows_amd64.zip -Algorithm SHA256
    ```
 
 2. **Extract** it to `C:\Program Files\Overwatch Agent\`. Keep the executable
@@ -126,7 +126,7 @@ The installer itself takes the usual Inno Setup switches, so a scripted rollout
 can run it unattended:
 
 ```powershell
-.\overwatch-agent_1.14.0_windows_setup.exe /VERYSILENT /NORESTART
+.\overwatch-agent_1.15.0_windows_setup.exe /VERYSILENT /NORESTART
 ```
 
 A silent install registers and configures the service but does not open the
@@ -196,6 +196,7 @@ table — with these defaults on Windows:
 | `CACHE_DIR` | `<data>\cache` | `/data/cache` | `./cache` |
 | `BUFFER_FILE` | `<data>\buffer.json` | `/data/cache/buffer.json` | off |
 | `PACK_IR_BUFFER_FILE` | `<data>\packir-buffer.json` | `/data/cache/pack-ir-buffer.json` | off |
+| `BUS_EVENTS_FILE` | `<data>\bus-events.json` | `/data/cache/bus-events.json` | off |
 | `LOG_FILE` | `<data>\logs\agent.log` | off (console only) | off (console only) |
 
 The Docker image's defaults apply when the agent can write to `/data/cache`;

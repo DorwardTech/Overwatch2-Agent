@@ -6,6 +6,21 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.15.0] — 2026-12-23
+
+The agent now keeps what the game server announces during play, such as games starting, bases being hit and buttons being pressed, and shares it with Overwatch. There is nothing to set up. Docker venues pull the 1.15.0 image; Windows venues run the 1.15.0 installer.
+
+### Added
+
+- **The agent listens to the game server's announcements and keeps the latest 10,000.** It sends them to Overwatch every few seconds. If the internet drops out or the agent restarts normally, it sends the ones Overwatch missed once it can.
+- **Other software at the venue can read them.** With the control panel's API turned on, `GET /api/bus-events` gives the latest announcements, or everything since the last one read. The API reference has the details.
+
+### Notes
+
+- Listening asks nothing of the game server, so it is on at every venue and safe during games. `ENABLE_BUS_EVENTS=false` turns it off.
+- Players' names and card codes are removed before anything is kept or sent. Players are shown by their player number only.
+- The existing `ENABLE_MSG_BUS` setting is unchanged and separate: it decides when the agent uses the print server.
+
 ## [1.14.0] — 2026-12-23
 
 The agent can now read the live scoreboard. It's off until you switch it on. Docker venues pull the 1.14.0 image; Windows venues run the 1.14.0 installer.

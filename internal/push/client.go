@@ -20,6 +20,7 @@ type Pusher struct {
 	commandsURL string // command-queue URL (derived from the ingest URL)
 	ozoneURL    string // verbatim cache failover URL (derived from the ingest URL)
 	packIRURL   string // pack IR emitter-strength URL (derived from the ingest URL)
+	busURL      string // message bus events URL (derived from the ingest URL)
 	token       string
 	client      *http.Client
 }
@@ -107,6 +108,7 @@ func New(ingestURL, token string) *Pusher {
 		commandsURL: deriveURL(ingestURL, "commands"),
 		ozoneURL:    deriveURL(ingestURL, "ozone-games"),
 		packIRURL:   deriveURL(ingestURL, "pack-ir"),
+		busURL:      deriveURL(ingestURL, "bus-events"),
 		token:       token,
 		client: &http.Client{
 			Timeout: 15 * time.Second,
@@ -147,6 +149,12 @@ func (p *Pusher) Push(payload []byte, idempotencyKey string) error {
 // pre-built {push_seq, readings, agent} envelope so it round-trips the buffer.
 func (p *Pusher) PushPackIR(payload []byte, idempotencyKey string) error {
 	return p.post(p.packIRURL, payload, idempotencyKey)
+}
+
+// PushBusEvents POSTs a batch of message bus events to central, which stores
+// each event once however often it is sent.
+func (p *Pusher) PushBusEvents(payload []byte, idempotencyKey string) error {
+	return p.post(p.busURL, payload, idempotencyKey)
 }
 
 // PushGameResults POSTs one completed game's raw O-Zone data to central.

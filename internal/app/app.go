@@ -19,6 +19,7 @@ import (
 
 	"overwatch/agent/internal/adminapi"
 	"overwatch/agent/internal/buffer"
+	"overwatch/agent/internal/busevents"
 	"overwatch/agent/internal/cache"
 	"overwatch/agent/internal/config"
 	"overwatch/agent/internal/health"
@@ -267,11 +268,12 @@ type App struct {
 	// pushedMu handles one game sent unasked at a time (see takePushedGame).
 	pushedMu sync.Mutex
 
-	store  *store.Store   // local verbatim game cache (nil if disabled/unavailable)
-	cache  *cache.Cache   // O-Zone-shaped view over the store
-	bus    *msgbus.Client // External Message Bus consumer
-	proxy  *proxy.Server  // transparent print-server proxy (TORN connects here)
-	packir *packir.Server // LAN pack-IR bench listener + forwarder (nil if disabled)
+	store  *store.Store        // local verbatim game cache (nil if disabled/unavailable)
+	cache  *cache.Cache        // O-Zone-shaped view over the store
+	bus    *msgbus.Client      // External Message Bus consumer
+	events *busevents.Recorder // what the bus announces (nil if disabled)
+	proxy  *proxy.Server       // transparent print-server proxy (TORN connects here)
+	packir *packir.Server      // LAN pack-IR bench listener + forwarder (nil if disabled)
 
 	// board follows the live scoreboard during games (nil if disabled).
 	board *scoreboard.Client
@@ -360,9 +362,12 @@ func New(cfg config.Config) *App {
 			log.Printf("[agent] cache ready at %s (%d games)", cfg.CacheDir, s.Count())
 		}
 	}
-	if cfg.MsgBusEnabled {
+	if cfg.BusEventsEnabled {
+		a.events = busevents.New(a.pusher, cfg.Version, cfg.BusEventsFile)
+	}
+	if cfg.MsgBusEnabled || a.events != nil {
 		// In auto mode the address is set, and the bus started, once chosen.
-		a.bus = msgbus.New(a.ozoneAddr(), cfg.OzoneMsgBusPort, a.handleBusEvent)
+		a.bus = msgbus.New(a.ozoneAddr(), cfg.OzoneMsgBusPort, a.onBusEvent)
 	}
 	if cfg.ScoreboardEnabled {
 		a.board = scoreboard.New(scoreboard.Config{
@@ -378,7 +383,7 @@ func New(cfg config.Config) *App {
 	// print server on its own; an operator's command still may, and that
 	// says nothing about the venue, so the state stays "disabled".
 	a.ps.configure(cfg.PrintServerAbsentAfter, cfg.PrintServerRecheckMax,
-		!cfg.ResultsEnabled && a.store == nil && a.bus == nil, time.Now())
+		!cfg.ResultsEnabled && a.store == nil && !cfg.MsgBusEnabled, time.Now())
 	return a
 }
 
@@ -428,6 +433,9 @@ func (a *App) Overview() map[string]any {
 		// than the listener will hold — worth an operator's attention.
 		overview["proxy_refused"] = a.proxy.Refused()
 	}
+	if a.events != nil {
+		overview["bus_events"] = a.events.Status()
+	}
 	if a.packir != nil {
 		overview["pack_ir"] = a.packir.Status()
 	}
@@ -457,6 +465,14 @@ func (a *App) Scoreboard() map[string]any {
 		}
 	}
 	return out
+}
+
+// BusEvents returns kept message bus events for the admin API.
+func (a *App) BusEvents(since int64, limit int) (busevents.Page, bool) {
+	if a.events == nil {
+		return busevents.Page{}, false
+	}
+	return a.events.Since(since, limit), true
 }
 
 // Resync triggers an idle-gated cache refresh in the background. It is an
@@ -515,6 +531,10 @@ func (a *App) Run(ctx context.Context) {
 	// In auto mode the bus starts once the address is chosen (awaitOzone).
 	if a.bus != nil && !a.cfg.OzoneDiscover {
 		go a.bus.Run(ctx)
+	}
+	if a.events != nil {
+		defer a.events.Save()
+		go a.events.Run(ctx)
 	}
 	if a.store != nil {
 		go a.pruneLoop(ctx)
@@ -1499,7 +1519,7 @@ func (a *App) gameEndedUnasked(n int) {
 // syncsResults reports whether finished games are sent to central: with game
 // results on, and with the message bus on whatever ENABLE_GAME_RESULTS says
 // (its finish fetches the game; see handleBusEvent).
-func (a *App) syncsResults() bool { return a.cfg.ResultsEnabled || a.bus != nil }
+func (a *App) syncsResults() bool { return a.cfg.ResultsEnabled || a.cfg.MsgBusEnabled }
 
 // takePushedGame handles a whole game the game server sent unasked as it
 // ended (see printLink). It is cached and sent to central like a fetched game, so the
@@ -1792,6 +1812,20 @@ func (a *App) observeFrame(f map[string]any) {
 func mayBeServerState(f map[string]any) bool {
 	_, hasMode := f["SERVERMODE"]
 	return ozone.Answers(f, "GETSERVERSTATE") && (f["CMD"] != nil || hasMode)
+}
+
+// onBusEvent keeps every External Message Bus event, and passes it on to the
+// game state only with ENABLE_MSG_BUS on.
+func (a *App) onBusEvent(ev msgbus.Event) {
+	if a.events != nil {
+		// Not another game server's, should our address have become one.
+		if _, lost := a.identityChanged(); !lost {
+			a.events.Record(ev)
+		}
+	}
+	if a.cfg.MsgBusEnabled {
+		a.handleBusEvent(ev)
+	}
 }
 
 // handleBusEvent maps External Message Bus lifecycle events onto the game state.

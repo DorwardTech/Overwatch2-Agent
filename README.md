@@ -200,6 +200,7 @@ LAN only** — never expose it publicly. The JSON API is also available directly
 | Method | Path | |
 |---|---|---|
 | `GET` | `/api/overview` | status snapshot |
+| `GET` | `/api/bus-events` | recent game server announcements (`?since=&limit=`, optional) |
 | `GET` | `/api/games` | cached game metadata |
 | `GET` | `/api/games/{n}` | verbatim O-Zone payload for game `n` |
 | `GET` | `/api/scoreboard` | latest live scoreboard |
@@ -283,6 +284,17 @@ log, and leaves them.
 work. The connection is in every self-report's `agent.print_server`
 (`connection`, `connected_since`, `connections`, `games_sent_unasked`,
 `parts_sent_unasked`, `messages_left`).
+
+### What the game server announces
+
+The game server announces what happens during play on its message bus (TCP
+12111): games starting and ending, bases hit, buttons pressed. The agent
+listens, keeps the latest 10,000 announcements, sends them to central and
+serves them at `GET /api/bus-events` on the admin API. Players' names and card
+codes are removed before anything is kept. It only listens, so it is on by
+default and safe during games; `ENABLE_BUS_EVENTS=false` turns it off. It is
+separate from `ENABLE_MSG_BUS`, which decides whether the bus also controls
+when the print server is used.
 
 ### A game server without a print server
 
