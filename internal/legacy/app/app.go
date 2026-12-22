@@ -127,8 +127,9 @@ func (a *App) pollTelemetry(ctx context.Context) {
 	}
 	status, err := a.lt.Status(ctx)
 	if err != nil {
+		// The packs were read, so they still go, without a server state.
 		log.Printf("[legacy] status failed: %v", err)
-		return
+		status = lasertag.ServerStatus{}
 	}
 
 	a.seq++

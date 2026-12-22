@@ -850,7 +850,7 @@ func (a *App) collect(client *ozone.Client, slow bool) ([]byte, string, error) {
 			case "GETTEAMINFO":
 				payload["team_info"] = teamList(r)
 			case "GETGAMELIST":
-				payload["game_list"] = r["GAMES"]
+				payload["game_list"] = gameList(r)
 			default:
 				// Forward the full feature-licence response (feature flags +
 				// TIMEDLICS), so the Agent Log shows everything and central
@@ -2571,6 +2571,27 @@ func nextBackoff(d time.Duration) time.Duration {
 		return 30 * time.Second
 	}
 	return d
+}
+
+// gameList is the game modes in a GETGAMELIST reply: each is an entry of the
+// reply itself, named for the mode, beside the command and status, which are not
+// objects. The agent read a GAMES entry until 1.12.4 and so never sent any.
+// GAMES is still read when the reply has one, as the simulator answered before
+// it was corrected. Nil when the reply lists no modes.
+func gameList(r map[string]any) any {
+	if games, ok := r["GAMES"].(map[string]any); ok {
+		return games
+	}
+	games := map[string]any{}
+	for name, entry := range r {
+		if mode, ok := entry.(map[string]any); ok {
+			games[name] = mode
+		}
+	}
+	if len(games) == 0 {
+		return nil
+	}
+	return games
 }
 
 // teamList is the team list in a GETTEAMINFO reply. O-Zone sends it as

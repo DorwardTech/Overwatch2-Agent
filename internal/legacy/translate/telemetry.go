@@ -26,13 +26,37 @@ func TelemetryBytes(
 	return data, strconv.FormatInt(seq, 10)
 }
 
-// O-Zone SERVERMODE values the frontend understands. Legacy sites only need the
-// idle-vs-active distinction; we map the Nexus server mode onto these so the
-// existing live UI renders correctly.
+// The SERVERMODE values central understands that a Nexus mode maps onto.
 const (
-	ozoneModeIdle       = 1
-	ozoneModeInProgress = 6
-	ozoneModeFinished   = 7
+	ozoneModeStartup      = 0
+	ozoneModeIdle         = 1
+	ozoneModeIdleSelected = 2
+	ozoneModeStartRequest = 3
+	ozoneModeInProgress   = 6
+	ozoneModeFinished     = 7
+	ozoneModeAborted      = 8
+	ozoneModeHistory      = 9
+	ozoneModeGameChange   = 10
+	ozoneModeShutdown     = 11
+)
+
+// The Nexus server's own modes, as the on-box app names them.
+const (
+	nexusStartup           = 0
+	nexusIdle              = 1
+	nexusRunning           = 2 // the game module is loaded and waiting to start
+	nexusStartRequest      = 3
+	nexusGameInProgress    = 4
+	nexusAbortRequest      = 5
+	nexusAbort             = 6
+	nexusFinishRequest     = 7
+	nexusFinish            = 8
+	nexusHistory           = 9
+	nexusEmergencyRequest  = 10
+	nexusEmergency         = 11
+	nexusGameChangeRequest = 12
+	nexusShutdownRequest   = 13
+	nexusShutdown          = 14
 )
 
 // TelemetryPayload builds the /api/agent/ingest body from a live pack snapshot
@@ -73,22 +97,62 @@ func TelemetryPayload(
 		packOut = append(packOut, pack)
 	}
 
-	return map[string]any{
+	online := 0
+	for _, p := range packs {
+		if p.Online {
+			online++
+		}
+	}
+
+	payload := map[string]any{
 		"push_seq":  seq,
 		"client_ts": now.UTC().Format(time.RFC3339),
-		"server_state": map[string]any{
-			"SERVERMODE":   ServerMode(status.ServerMode, status.GameID),
-			"GAMENUM":      status.GameID,
-			"GAMETIME":     TimeRemaining(status),
-			"GAMEDURATION": status.Duration,
-			"DESCRIPTION":  status.GameName,
-			"TELEONLINE":   true,
-		},
-		"packs": packOut,
+		"packs":     packOut,
 		"agent": map[string]any{
 			"mode":         "legacy",
-			"packs_online": status.PacksOnline,
+			"packs_online": online,
 		},
+	}
+	if state := serverState(status); state != nil {
+		payload["server_state"] = state
+	}
+	return payload
+}
+
+// serverState is the push's server_state, or nil when the server's mode is not
+// known. Central then keeps the packs and stores no server reading, rather
+// than being told the venue is idle.
+func serverState(status lasertag.ServerStatus) map[string]any {
+	if status.ServerMode == nil {
+		return nil
+	}
+	mode, ok := ServerMode(*status.ServerMode)
+	if !ok {
+		return nil
+	}
+
+	// The current game stays the last one played until the next starts, so
+	// between games the name is the one picked to play next, and no time is left.
+	name, other := status.SelectedProfile, status.CurrentGame
+	remaining := 0
+	switch mode {
+	case ozoneModeStartRequest, ozoneModeInProgress:
+		name, other = other, name
+		remaining = TimeRemaining(status)
+	case ozoneModeFinished, ozoneModeAborted, ozoneModeHistory:
+		name, other = other, name
+	}
+	if name == "" {
+		name = other
+	}
+
+	return map[string]any{
+		"SERVERMODE":   mode,
+		"GAMENUM":      status.GameID,
+		"GAMETIME":     remaining,
+		"GAMEDURATION": status.Duration,
+		"DESCRIPTION":  name,
+		"TELEONLINE":   true,
 	}
 }
 
@@ -105,21 +169,35 @@ func TimeRemaining(status lasertag.ServerStatus) int {
 	return max(status.Duration-max(status.Elapsed, 0), 0)
 }
 
-// ServerMode maps a Nexus server mode to the O-Zone SERVERMODE the frontend
-// expects. Nexus modes: 3 = game start/running, 5 = abort, 7 = finish,
-// 12 = reload; anything else (or no current game) is idle.
-func ServerMode(nexusMode, gameID int) int {
+// ServerMode maps a Nexus server mode to the SERVERMODE central expects; false
+// for a mode Nexus does not define. The two systems number their modes
+// differently: Nexus 4 is a game in progress and 2 is a game loaded and
+// waiting. Central has no emergency mode. An emergency stops the game, so it
+// is reported as aborted.
+func ServerMode(nexusMode int) (int, bool) {
 	switch nexusMode {
-	case 3:
-		return ozoneModeInProgress
-	case 7:
-		return ozoneModeFinished
-	default:
-		if gameID > 0 && nexusMode != 0 {
-			return ozoneModeInProgress
-		}
-		return ozoneModeIdle
+	case nexusStartup:
+		return ozoneModeStartup, true
+	case nexusIdle:
+		return ozoneModeIdle, true
+	case nexusRunning:
+		return ozoneModeIdleSelected, true
+	case nexusStartRequest:
+		return ozoneModeStartRequest, true
+	case nexusGameInProgress:
+		return ozoneModeInProgress, true
+	case nexusAbortRequest, nexusAbort, nexusEmergencyRequest, nexusEmergency:
+		return ozoneModeAborted, true
+	case nexusFinishRequest, nexusFinish:
+		return ozoneModeFinished, true
+	case nexusHistory:
+		return ozoneModeHistory, true
+	case nexusGameChangeRequest:
+		return ozoneModeGameChange, true
+	case nexusShutdownRequest, nexusShutdown:
+		return ozoneModeShutdown, true
 	}
+	return 0, false
 }
 
 func boolToInt(b bool) int {
