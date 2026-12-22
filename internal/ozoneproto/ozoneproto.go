@@ -32,12 +32,9 @@ func FrameWith(token byte, payload []byte) []byte {
 	if len(payload) > MaxPayload {
 		payload = payload[:MaxPayload]
 	}
-	n := len(payload) // 0 <= n <= MaxPayload, so it fits in uint32
-	out := make([]byte, HeaderSize+n)
-	binary.LittleEndian.PutUint32(out[:4], uint32(n))
-	out[4] = token
-	copy(out[HeaderSize:], payload)
-	return out
+	header := [HeaderSize]byte{4: token}
+	binary.LittleEndian.PutUint32(header[:4], uint32(len(payload))) // at most MaxPayload, so it fits
+	return append(header[:], payload...)
 }
 
 // ReadFrame reads exactly one framed message from r and returns the JSON payload.
