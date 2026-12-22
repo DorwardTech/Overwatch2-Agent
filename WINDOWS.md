@@ -8,8 +8,6 @@ container image — same settings, same behaviour — built for Windows.
 Install it on any always-on Windows machine on the venue LAN. An O-Zone game
 server is a separate appliance that never runs the agent; see
 [The game server is a separate machine](#the-game-server-is-a-separate-machine).
-At a Nexus venue the agent runs on the Nexus server itself (see
-[Nexus venues](#nexus-venues-legacy-mode)).
 
 ## What you need
 
@@ -40,7 +38,7 @@ At a Nexus venue the agent runs on the Nexus server itself (see
    > release before running it:
    >
    > ```powershell
-   > Get-FileHash .\overwatch-agent_1.12.4_windows_setup.exe -Algorithm SHA256
+   > Get-FileHash .\overwatch-agent_1.13.0_windows_setup.exe -Algorithm SHA256
    > ```
 
    The installer copies the agent to `C:\Program Files\Overwatch Agent\` and
@@ -61,35 +59,27 @@ At a Nexus venue the agent runs on the Nexus server itself (see
    - **Overwatch address** and **site token** — from Overwatch: *Sites* → edit
      this venue → generate a token. Press **Test this connection**: it tells you
      straight away whether the address is right and the token was accepted.
-   - **Where the games come from** — **O-Zone** unless you have been told this
-     venue runs **Nexus**. The choice swaps the fields underneath it, because
-     the two systems are read completely differently.
-     - *O-Zone*: **Game server address** — its address on the venue network
-       (never `127.0.0.1`: the game server is a separate machine). Not
-       sure of it? Press **Find O-Zone on the network**: the page listens for
-       the game server's announcement for about 11 seconds and shows a card for
-       each server it hears, with its address, site and arena. Nothing is
-       filled in until you press a button on a card:
-       - **Use this address** — the usual choice. It fills in that address,
-         exactly as if you had typed it.
-       - **Follow it if its address changes** — sets the address to `auto` and
-         fills in both the site and the arena, so the agent finds that server
-         by itself and follows it to a new address (a venue where the game
-         server's address comes from DHCP, say).
+   - **Where the games come from** — the **game server address**, on the venue
+     network (never `127.0.0.1`: the game server is a separate machine). Not
+     sure of it? Press **Find O-Zone on the network**: the page listens for
+     the game server's announcement for about 11 seconds and shows a card for
+     each server it hears, with its address, site and arena. Nothing is
+     filled in until you press a button on a card:
+     - **Use this address** — the usual choice. It fills in that address,
+       exactly as if you had typed it.
+     - **Follow it if its address changes** — sets the address to `auto` and
+       fills in both the site and the arena, so the agent finds that server
+       by itself and follows it to a new address (a venue where the game
+       server's address comes from DHCP, say).
 
-       If it finds nothing, it says what to check and offers **Listen again**;
-       see [Troubleshooting](#troubleshooting). **Test this connection** too.
-     - *Nexus*: the **Nexus database** and the **management app address**. Both
-       are needed, and one **Test these connections** button checks both and
-       says which one is unhappy. See [Nexus venues](#nexus-venues-legacy-mode).
+     If it finds nothing, it says what to check and offers **Listen again**;
+     see [Troubleshooting](#troubleshooting). **Test this connection** too.
    - **What the agent should do** — leave these alone unless you have been told
      otherwise. A new venue arrives with scoresheets and the local game cache
      both on, which is what you want: the cache is what lets the agent answer
      the printing software without touching the game server during play, and
      what it restores from after an outage. It listens on the venue network for
      the printing software, so untick it if this machine should open no ports.
-     (Nexus venues do not see this section: the scoresheet and print-server
-     settings are O-Zone-only.)
 
    Then press **Save and start the agent**. The page installs or restarts the
    service and shows the agent's log so you can watch it connect.
@@ -111,7 +101,7 @@ the identical agent:
    check it against `SHA256SUMS.txt` from the same release:
 
    ```powershell
-   Get-FileHash .\overwatch-agent_1.12.4_windows_amd64.zip -Algorithm SHA256
+   Get-FileHash .\overwatch-agent_1.13.0_windows_amd64.zip -Algorithm SHA256
    ```
 
 2. **Extract** it to `C:\Program Files\Overwatch Agent\`. Keep the executable
@@ -136,7 +126,7 @@ The installer itself takes the usual Inno Setup switches, so a scripted rollout
 can run it unattended:
 
 ```powershell
-.\overwatch-agent_1.12.4_windows_setup.exe /VERYSILENT /NORESTART
+.\overwatch-agent_1.13.0_windows_setup.exe /VERYSILENT /NORESTART
 ```
 
 A silent install registers and configures the service but does not open the
@@ -154,9 +144,6 @@ directly if you prefer. Open it from an elevated prompt, set at least:
 | `AGENT_TOKEN` | the site's token, `OW2_<id>_<secret>` |
 | `OZONE_WS_HOST` | the game server's LAN IP — or `auto` to find it from its announcement. Never `127.0.0.1`: the game server is a separate machine |
 | `OZONE_SID`, `OZONE_ARENA` | with `auto` only: the site and arena to follow, as **Find** or `overwatch-agent discover` shows them. Without them the agent uses the one server it hears, for that run only, and waits rather than guess when it hears more than one |
-
-For a Nexus venue, set `AGENT_MODE=legacy` with `NEXUS_DSN` and `LASERTAG_URL`
-instead of `OZONE_WS_HOST` — see [Nexus venues](#nexus-venues-legacy-mode).
 
 ```powershell
 notepad "C:\ProgramData\Overwatch Agent\agent.env"
@@ -216,38 +203,6 @@ otherwise it falls back to the last column and logs why at startup.
 
 After changing the file by hand, restart the service:
 `.\overwatch-agent.exe restart`. The setup page does that for you.
-
-## Nexus venues (legacy mode)
-
-Some venues still run the previous-generation Nexus system rather than O-Zone.
-The agent reads those the same way it does anywhere else — one binary, one
-service, the same installer — but from a different pair of sources:
-
-| Setting | What it is |
-|---|---|
-| `AGENT_MODE` | `legacy` |
-| `NEXUS_DSN` | the Nexus database, as `user:password@tcp(host:3306)/ng_system` |
-| `LASERTAG_URL` | the on-box management app, e.g. `http://127.0.0.1/lasertag` |
-| `GAME_SYNC_INTERVAL` | seconds between collections of finished games (default 30) |
-
-Pick **Nexus** on the setup page and it writes all of these for you.
-
-Two things to get right:
-
-- **The database account should be read-only.** The agent never writes to
-  Nexus, and the database it opens holds member records. Give it `SELECT` on
-  `ng_system` and nothing more. The startup line prints the connection with the
-  password removed, so the log does not become a place the credential lives.
-- **`LASERTAG_URL` is the folder the app lives in**, with no trailing slash and
-  not one of its pages — the agent appends its own paths to it. The setup page
-  rejects the common mistakes rather than letting them fail later.
-
-The O-Zone-only settings are ignored in this mode: `ENABLE_GAME_RESULTS`, the
-print-server cache, the proxy and the message bus. There is no print server at
-a Nexus venue, so there is nothing to cache or protect — finished games come
-out of the database directly. Switching a venue between the two modes on the
-setup page leaves the other mode's settings in `agent.env` commented out rather
-than deleting them, so switching back restores what was there.
 
 ## The game server is a separate machine
 

@@ -47,14 +47,6 @@ type Config struct {
 	PackIRAddr       string // pack-IR listener bind ("" disables)
 	PackIRBufferFile string // spill unsent IR readings here across restarts ("" disables)
 
-	// Mode selects the data source. "ozone" (default) polls the O-Zone WS/print
-	// server; "legacy" polls a P&C Micros Nexus site via its MySQL DB + on-box
-	// management app.
-	Mode             string
-	NexusDSN         string        // go-sql-driver DSN for the Nexus ng_system DB (legacy mode)
-	LasertagURL      string        // base URL of the on-box management app (legacy mode)
-	GameSyncInterval time.Duration // how often to pull finished Nexus games
-
 	// Print-server cache + idle-gating (ported from the Lattice ozone-agent).
 	MsgBusEnabled   bool          // consume the External Message Bus for game state
 	OzoneMsgBusPort string        // O-Zone External Message Bus port
@@ -162,11 +154,6 @@ func Load() (Config, error) {
 		PackIRAddr:       env("PACK_IR_ADDR", ""),
 		PackIRBufferFile: env("PACK_IR_BUFFER_FILE", platform.DefaultPackIRBufferFile()),
 
-		Mode:             env("AGENT_MODE", "ozone"),
-		NexusDSN:         os.Getenv("NEXUS_DSN"),
-		LasertagURL:      env("LASERTAG_URL", ""),
-		GameSyncInterval: time.Duration(envInt("GAME_SYNC_INTERVAL", 30)) * time.Second,
-
 		// Opt-in per venue: enabling these makes the agent connect to O-Zone's
 		// message bus / print server. Off by default so existing fleet agents
 		// keep their current behaviour until a venue is rolled onto the cache.
@@ -198,23 +185,14 @@ func Load() (Config, error) {
 	if c.Token == "" {
 		return c, fmt.Errorf("AGENT_TOKEN is required")
 	}
-	// Read case-insensitively, and store the word the rest of the agent
-	// compares against. AGENT_MODE=Legacy in a hand-written file used to be
-	// silently taken as an O-Zone venue — no error, just the wrong half of the
-	// agent running — and the setup page reads the same file.
-	c.Mode = strings.ToLower(strings.TrimSpace(c.Mode))
-	if c.Mode == "legacy" {
-		if c.NexusDSN == "" {
-			return c, fmt.Errorf("NEXUS_DSN is required in legacy mode")
-		}
-		if c.LasertagURL == "" {
-			return c, fmt.Errorf("LASERTAG_URL is required in legacy mode")
-		}
+	// Nexus support was removed in 1.13.0. A venue still set to it is told so:
+	// reading the word as "the default" would send the agent looking for an
+	// O-Zone server that isn't there, with nothing to say why.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("AGENT_MODE")), "legacy") {
+		return c, fmt.Errorf("AGENT_MODE=legacy (Nexus) is no longer supported: this agent works with O-Zone only. At an O-Zone venue, remove AGENT_MODE and set OZONE_WS_HOST")
 	}
-	if c.Mode != "legacy" {
-		if err := c.loadDiscovery(); err != nil {
-			return c, err
-		}
+	if err := c.loadDiscovery(); err != nil {
+		return c, err
 	}
 	// Central's Agent offline alert fires, by default, after 30 seconds without
 	// a push. An idle poll at or above that (and the heartbeat sent while the
@@ -295,33 +273,6 @@ func (c *Config) loadDiscovery() error {
 
 // envBool parses k as a bool, warning (rather than silently defaulting) on a
 // malformed value so a typo'd flag doesn't go unnoticed for weeks.
-// RedactDSN renders a database DSN safe to log: user@host/db, with the password
-// and any query string removed.
-//
-// The legacy startup line used to print NEXUS_DSN verbatim, so the credentials
-// for the venue's Nexus database landed in `docker logs` and in whatever ships
-// those logs onward. The account is read-only, but the database it opens holds
-// member records — a password nobody meant to publish is still a password.
-func RedactDSN(dsn string) string {
-	if dsn == "" {
-		return "(not set)"
-	}
-	at := strings.LastIndex(dsn, "@")
-	if at < 0 {
-		return "(set)" // not a shape we recognise: say nothing about it
-	}
-	user, addr := dsn[:at], dsn[at+1:]
-	if i := strings.Index(user, ":"); i >= 0 {
-		user = user[:i]
-	}
-	// Parameters can carry credentials of their own, so they go too.
-	if i := strings.Index(addr, "?"); i >= 0 {
-		addr = addr[:i]
-	}
-
-	return user + "@" + addr
-}
-
 func envBool(k string, def bool) bool {
 	v := os.Getenv(k)
 	if v == "" {

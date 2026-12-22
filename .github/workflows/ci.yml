@@ -38,13 +38,6 @@ jobs:
           GOOS=windows GOARCH=amd64 go build ./...
           GOOS=windows GOARCH=arm64 go build ./...
 
-      # The legacy Nexus integration tests (build tag `integration`) run the real
-      # SQL against a database seeded from production dumps, which are not part of
-      # this public mirror. They self-skip without NEXUS_TEST_DSN; here we only
-      # confirm they still compile so the build tag doesn't rot.
-      - name: Build integration-tagged tests
-        run: go build -tags=integration ./...
-
   # windows-release.yml only builds the installer on a v* tag, so without this
   # a broken installer script would not surface until a release was being cut.
   # It proves the script compiles against the same payload layout the release

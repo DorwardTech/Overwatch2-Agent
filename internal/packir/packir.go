@@ -1,8 +1,7 @@
 // Package packir receives IR emitter-strength readings from an on-prem bench
 // node over the venue LAN and forwards them to Overwatch central, buffering
 // across outages exactly like the telemetry path. It is deliberately
-// independent of the O-Zone WebSocket and print-server code paths and runs in
-// both ozone and legacy agent modes.
+// independent of the O-Zone WebSocket and print-server code paths.
 //
 // The listener is unauthenticated and LAN-scoped (like the print-server proxy):
 // bind it to a private interface and never port-forward it. Pack identity is a
