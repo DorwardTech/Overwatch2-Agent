@@ -30,6 +30,9 @@ func (f *fakeBackend) GameRaw(n int) ([]byte, bool) {
 func (f *fakeBackend) Overview() map[string]any {
 	return map[string]any{"games": len(f.games), "state": "idle"}
 }
+func (f *fakeBackend) Scoreboard() map[string]any {
+	return map[string]any{"enabled": true, "scoreboard": nil}
+}
 func (f *fakeBackend) Resync()             { f.resynced++ }
 func (f *fakeBackend) Purge() (int, error) { f.purged++; return len(f.games), nil }
 func (f *fakeBackend) Collect(from, to time.Time) (map[string]any, error) {

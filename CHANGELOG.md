@@ -6,6 +6,22 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.14.0] — 2026-12-23
+
+The agent can now read the live scoreboard. It's off until you switch it on. Docker venues pull the 1.14.0 image; Windows venues run the 1.14.0 installer.
+
+### Added
+
+- **Live scoreboard.** During a game the agent reads each player's alias, score and team, sends them to Overwatch, and keeps the latest scoreboard until the next game.
+- **`GET /api/scoreboard` on the agent's admin API** gives other programs on the venue's network the same scoreboard.
+- **Two new settings.** `ENABLE_SCOREBOARD=true` switches it on. `SCOREBOARD_SLOT` says which External scoreboard slot to use (1 unless you change it).
+
+### Notes
+
+- It needs the game server's API licence and a spare External scoreboard slot. The venue's own scoreboard screens use the same slots, so check that no screen needs the one you give the agent.
+- The agent uses the slot only while a game is on, and gives it back about 30 seconds after the game ends.
+- If the game server refuses the slot, everything else keeps working, and the venue's Scoreboard page in Overwatch says why.
+
 ## [1.13.0] — 2026-12-22
 
 The agent no longer supports the older Nexus system. There is nothing to set up at other venues. Docker venues pull the 1.13.0 image; Windows venues run the 1.13.0 installer.

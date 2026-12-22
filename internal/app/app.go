@@ -30,6 +30,7 @@ import (
 	"overwatch/agent/internal/proxy"
 	"overwatch/agent/internal/push"
 	"overwatch/agent/internal/results"
+	"overwatch/agent/internal/scoreboard"
 	"overwatch/agent/internal/store"
 )
 
@@ -271,6 +272,13 @@ type App struct {
 	bus    *msgbus.Client // External Message Bus consumer
 	proxy  *proxy.Server  // transparent print-server proxy (TORN connects here)
 	packir *packir.Server // LAN pack-IR bench listener + forwarder (nil if disabled)
+
+	// board follows the live scoreboard during games (nil if disabled).
+	board *scoreboard.Client
+	// boardTaken is the time of the scoreboard in the latest poll's payload, and
+	// boardPushed of the last one handed to delivery, so each goes to central
+	// once (poll goroutine only).
+	boardTaken, boardPushed time.Time
 }
 
 func New(cfg config.Config) *App {
@@ -356,6 +364,16 @@ func New(cfg config.Config) *App {
 		// In auto mode the address is set, and the bus started, once chosen.
 		a.bus = msgbus.New(a.ozoneAddr(), cfg.OzoneMsgBusPort, a.handleBusEvent)
 	}
+	if cfg.ScoreboardEnabled {
+		a.board = scoreboard.New(scoreboard.Config{
+			Port: cfg.OzoneScoreboardPort,
+			Slot: cfg.ScoreboardSlot,
+			Host: a.ozoneAddr,
+			// A reading that has gone stale says nothing about now, and a slot
+			// must not stay taken on the strength of one.
+			Wanted: func() bool { return a.inGame() && a.serverModeFresh() },
+		})
+	}
 	// With results, the cache and the message bus all off nothing dials the
 	// print server on its own; an operator's command still may, and that
 	// says nothing about the venue, so the state stays "disabled".
@@ -426,6 +444,19 @@ func (a *App) Overview() map[string]any {
 	// Whether the game server answers (same block as the self-report's).
 	overview["ozone_link"] = a.ozLink.report()
 	return overview
+}
+
+// Scoreboard is the latest live scoreboard and how its connection stands, for
+// the admin API. scoreboard is null until a game has been seen.
+func (a *App) Scoreboard() map[string]any {
+	out := map[string]any{"enabled": a.board != nil, "status": nil, "scoreboard": nil}
+	if a.board != nil {
+		out["status"] = a.board.Status()
+		if b, ok := a.board.Latest(); ok {
+			out["scoreboard"] = b
+		}
+	}
+	return out
 }
 
 // Resync triggers an idle-gated cache refresh in the background. It is an
@@ -530,6 +561,20 @@ func (a *App) Run(ctx context.Context) {
 	// from the agent, and why (see ozonelink.go).
 	go a.heartbeatLoop(ctx)
 
+	// Stopping waits for the scoreboard slot to be given back (a few seconds at
+	// most): one left taken could keep a venue's own screen off.
+	if a.board != nil {
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			a.board.Run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-stopped
+		}()
+	}
+
 	if a.cfg.OzoneDiscover && !a.awaitOzone(ctx) {
 		return
 	}
@@ -602,6 +647,7 @@ func (a *App) pollLoop(ctx context.Context, client *ozone.Client) {
 		a.health.MarkPoll()
 		if a.pushDue(time.Now(), slow) {
 			a.enqueue(key, payload)
+			a.boardPushed = a.boardTaken
 		}
 		return true
 	}
@@ -834,6 +880,13 @@ func (a *App) collect(client *ozone.Client, slow bool) ([]byte, string, error) {
 		"packs":        packs["PACKS"],
 	}
 
+	if a.board != nil {
+		if b, ok := a.board.Latest(); ok && !b.CapturedAt.Equal(a.boardPushed) {
+			payload["scoreboard"] = b
+			a.boardTaken = b.CapturedAt
+		}
+	}
+
 	if slow {
 		// The first of these to fail ends the round. Each waits up to
 		// replyTimeout, and all the while nothing reads the server state, so
@@ -914,6 +967,9 @@ func (a *App) selfReportWith(link map[string]any) map[string]any {
 	}
 	if a.lib != nil {
 		r["lib"] = a.lib.Report()
+	}
+	if a.board != nil {
+		r["scoreboard"] = a.board.Status()
 	}
 	return r
 }

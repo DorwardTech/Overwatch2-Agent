@@ -68,6 +68,12 @@ type Config struct {
 	// to it during a game either way.
 	PrintServerKeepOpen bool
 
+	// Live scoreboard (off by default: it takes one of the venue's licensed
+	// External scoreboard slots during games, which its own screens also use).
+	ScoreboardEnabled   bool   // ENABLE_SCOREBOARD
+	ScoreboardSlot      int    // SCOREBOARD_SLOT: which External slot, from 1 as the licence numbers them
+	OzoneScoreboardPort string // OZONE_SCOREBOARD_PORT
+
 	// Transparent print-server proxy (what TORN connects to instead of O-Zone)
 	// and the token-protected admin/control HTTP API.
 	ProxyEnabled    bool   // serve the cached games over the O-Zone TCP protocol
@@ -168,6 +174,10 @@ func Load() (Config, error) {
 		PrintServerRecheckMax:  time.Duration(envInt("PRINT_SERVER_RECHECK_MAX", 900)) * time.Second,
 		PrintServerKeepOpen:    envBool("PRINT_SERVER_KEEP_OPEN", true),
 
+		ScoreboardEnabled:   envBool("ENABLE_SCOREBOARD", false),
+		ScoreboardSlot:      envInt("SCOREBOARD_SLOT", 1),
+		OzoneScoreboardPort: env("OZONE_SCOREBOARD_PORT", "12127"),
+
 		ProxyEnabled:    envBool("ENABLE_PROXY", false),
 		ProxyListenAddr: env("PROXY_LISTEN_ADDR", "0.0.0.0:12123"),
 		AdminAddr:       env("ADMIN_API_ADDR", ""),
@@ -211,6 +221,11 @@ func Load() (Config, error) {
 		c.PollInterval = time.Second
 	}
 	c.clampPrintServer()
+	// Never moved to another slot: the wrong one may be a venue's own screen.
+	if c.ScoreboardEnabled && (c.ScoreboardSlot < 1 || c.ScoreboardSlot > maxScoreboardSlot) {
+		log.Printf("[agent] config: SCOREBOARD_SLOT=%d is not a slot (1-%d) — the scoreboard is off", c.ScoreboardSlot, maxScoreboardSlot)
+		c.ScoreboardEnabled = false
+	}
 	return c, nil
 }
 
@@ -220,6 +235,10 @@ const (
 	minPrintServerRecheck = time.Minute
 	maxPrintServerRecheck = time.Hour
 )
+
+// maxScoreboardSlot is the last External scoreboard slot a connection can ask
+// for.
+const maxScoreboardSlot = 6
 
 // outageGap is how long, on top of IDLE_POLL_INTERVAL, central can go without
 // a push when the game server stops answering: the poll's 10 s reply timeout

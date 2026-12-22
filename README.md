@@ -87,6 +87,9 @@ never on it.
 | `PRINT_SERVER_ABSENT_AFTER` | | `3` | Failed connections to the print server in a row, spread over at least 10 minutes, after which it is treated as absent: results and cache refresh pause, and it is checked again only between games (see [A game server without a print server](#a-game-server-without-a-print-server)). `0` turns this off |
 | `PRINT_SERVER_RECHECK_MAX` | | `900` | Longest wait, in seconds, between checks of a print server treated as absent (kept between `60` and `3600`) |
 | `PRINT_SERVER_KEEP_OPEN` | | `true` | Keep one connection to the print server open, between games and through them, instead of connecting for each piece of work (see [The print-server connection](#the-print-server-connection)). `false` connects and disconnects as before 1.11.0 |
+| `ENABLE_SCOREBOARD` | | `false` | During games, read the live scoreboard (alias, score, team) for Overwatch and `GET /api/scoreboard`. Needs the game server's API licence and a free External scoreboard slot (see [The live scoreboard](#the-live-scoreboard)) |
+| `SCOREBOARD_SLOT` | | `1` | Which External scoreboard slot to use, `1` to `6` as the licence numbers them |
+| `OZONE_SCOREBOARD_PORT` | | `12127` | The game server's scoreboard port (advanced) |
 | `POLL_INTERVAL` | | `5` | Seconds between fast polls (server state + active packs) |
 | `SLOW_POLL_INTERVAL` | | `60` | Seconds between slow polls (teams, games, licences) |
 | `BUFFER_MAX` | | `2000` | Max telemetry batches buffered while central is unreachable |
@@ -100,6 +103,22 @@ or, in auto mode, if `OZONE_SID` or `OZONE_ARENA` is malformed.
 Settings can also come from a `KEY=VALUE` file — the same lines as
 `.env.example` — given as `--config PATH`, as `AGENT_ENV_FILE`, or found as
 `agent.env` in the data directory; anything already set in the environment wins.
+
+## The live scoreboard
+
+With `ENABLE_SCOREBOARD=true` the agent reads the game server's scoreboard
+while a game is on and keeps the latest one: each player's alias, score and
+team. It goes to Overwatch with the telemetry and is served on the admin API at
+`GET /api/scoreboard`. The last game's scores stay until the next game.
+
+The game server allows one connection for each External scoreboard slot in the
+venue's licence, and the venue's own screens use the same slots. Give the agent
+a spare one with `SCOREBOARD_SLOT`. It takes the slot when a game starts and
+gives it back about 30 seconds after the game ends, or when it stops. If the
+slot is refused, everything else carries on and the reason is in the log, the
+self-report (`agent.scoreboard`) and `GET /api/scoreboard`.
+
+An alias can be a player's real name. Keep the admin API's token private.
 
 ## Finding O-Zone automatically
 
@@ -183,6 +202,7 @@ LAN only** — never expose it publicly. The JSON API is also available directly
 | `GET` | `/api/overview` | status snapshot |
 | `GET` | `/api/games` | cached game metadata |
 | `GET` | `/api/games/{n}` | verbatim O-Zone payload for game `n` |
+| `GET` | `/api/scoreboard` | latest live scoreboard |
 | `POST` | `/api/resync` | idle-gated cache refresh |
 | `POST` | `/api/purge` | drop all cached games |
 | `POST` | `/api/collect` | pull games from central into the cache (`?from=&to=`, optional) |
