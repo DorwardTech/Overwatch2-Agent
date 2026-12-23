@@ -6,6 +6,21 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.18.0] — 2026-12-23
+
+The agent now stays connected to the live scoreboard between games. Docker venues pull the 1.18.0 image; Windows venues run the 1.18.0 installer. Venues that don't use the live scoreboard don't need this update.
+
+### Changed
+
+- **The agent keeps its External scoreboard slot all the time.** It used to take the slot when a game started and give it back afterwards. It now takes it when the agent starts and gives it back when the agent stops. Between games, the last game's final scores stay up as before.
+- **If the connection drops, it reconnects by itself.** It tries again after 15 seconds, then less often, up to every 5 minutes, and straight away when a game starts.
+- **Fewer scoreboard lines in the log.** It says it connected once, not in every game. If the connection keeps dropping for the same reason, that is logged once an hour.
+- For software reading `GET /api/scoreboard`: `status.state` now says `connected` between games too. To tell whether a game is on, use `server_mode` and `captured_at`.
+
+### Notes
+
+- **Check that no screen uses the slot you gave the agent** (`SCOREBOARD_SLOT`). The agent no longer frees it between games.
+
 ## [1.17.0] — 2026-12-23
 
 Staff can light up a player's vest from Overwatch. There is nothing to set up. Docker venues pull the 1.17.0 image; Windows venues run the 1.17.0 installer. Try it on a pack nobody is playing with first: it hasn't been used at a venue yet.

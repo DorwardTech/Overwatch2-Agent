@@ -118,10 +118,11 @@ team, bases destroyed and targets hit. It goes to Overwatch with the telemetry a
 
 The game server allows one connection for each External scoreboard slot in the
 venue's licence, and the venue's own screens use the same slots. Give the agent
-a spare one with `SCOREBOARD_SLOT`. It takes the slot when a game starts and
-gives it back about 30 seconds after the game ends, or when it stops. If the
-slot is refused, everything else carries on and the reason is in the log, the
-self-report (`agent.scoreboard`) and `GET /api/scoreboard`.
+a spare one with `SCOREBOARD_SLOT`. The agent takes the slot when it starts and
+keeps it, between games too, until it stops. If the connection drops it
+reconnects by itself: within a few minutes at most, and straight away when a
+game starts. If the slot is refused, everything else carries on and the reason
+is in the log, the self-report (`agent.scoreboard`) and `GET /api/scoreboard`.
 
 An alias can be a player's real name. Keep the admin API's token private.
 

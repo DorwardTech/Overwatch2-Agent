@@ -379,8 +379,7 @@ func New(cfg config.Config) *App {
 			Port: cfg.OzoneScoreboardPort,
 			Slot: cfg.ScoreboardSlot,
 			Host: a.ozoneAddr,
-			// A reading that has gone stale says nothing about now, and a slot
-			// must not stay taken on the strength of one.
+			// A reading that has gone stale says nothing about now.
 			Wanted: func() bool { return a.inGame() && a.serverModeFresh() },
 		})
 	}
