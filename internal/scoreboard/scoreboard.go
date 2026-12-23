@@ -110,6 +110,8 @@ func (c *Client) Status() Status {
 // Run follows each game's scoreboard until ctx ends. It returns once the slot
 // has been given back.
 func (c *Client) Run(ctx context.Context) {
+	// Between games nothing connects, so say now which slot it will be.
+	log.Printf("[agent] scoreboard: on, using External slot %d; it connects when a game starts", c.cfg.Slot)
 	retry := c.retryFirst
 	lastErr := ""
 	for ctx.Err() == nil {
@@ -119,7 +121,7 @@ func (c *Client) Run(ctx context.Context) {
 			sleep(ctx, c.tick)
 			continue
 		}
-		got, err := c.session(ctx)
+		connected, got, err := c.session(ctx)
 		if err == nil {
 			continue
 		}
@@ -130,9 +132,10 @@ func (c *Client) Run(ctx context.Context) {
 			retry = c.retryFirst
 		}
 		c.setState(StateFailed, err.Error())
-		if err.Error() != lastErr {
+		// The same failure again is logged only if it had connected since.
+		if connected || err.Error() != lastErr {
 			lastErr = err.Error()
-			log.Printf("[agent] scoreboard: %v (trying again during games)", err)
+			log.Printf("[agent] scoreboard: External slot %d: %v (trying again during games)", c.cfg.Slot, err)
 		}
 		// A slot in use, or a licence without one, does not change by asking
 		// again sooner.
@@ -154,16 +157,16 @@ func (c *Client) wanted() bool {
 }
 
 // session connects, takes the slot and keeps every snapshot until the game is
-// over (nil), ctx ends (nil) or something fails. got reports whether any
-// snapshot arrived.
-func (c *Client) session(ctx context.Context) (got bool, err error) {
+// over (nil), ctx ends (nil) or something fails. connected reports whether it
+// got the slot, and got whether any snapshot arrived.
+func (c *Client) session(ctx context.Context) (connected, got bool, err error) {
 	host := strings.TrimSpace(c.cfg.Host())
 	if host == "" {
-		return false, errors.New("the game server's address is not known yet")
+		return false, false, errors.New("the game server's address is not known yet")
 	}
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(host, c.cfg.Port))
 	if err != nil {
-		return false, fmt.Errorf("could not connect: %w", err)
+		return false, false, fmt.Errorf("could not connect: %w", err)
 	}
 	defer conn.Close()
 
@@ -231,28 +234,33 @@ func (c *Client) session(ctx context.Context) (got bool, err error) {
 	defer func() {
 		acquire["release"] = true
 		if send(acquire, releaseTimeout) == nil {
-			_, _ = await(context.Background(), cmdAcquire, releaseTimeout)
+			_, gone := await(context.Background(), cmdAcquire, releaseTimeout)
+			if connected && gone == nil {
+				log.Printf("[agent] scoreboard: disconnected, External slot %d given back", c.cfg.Slot)
+			}
 		}
 	}()
 	if err := send(acquire, replyTimeout); err != nil {
-		return got, fmt.Errorf("could not ask for a scoreboard slot: %w", err)
+		return connected, got, fmt.Errorf("could not ask for a scoreboard slot: %w", err)
 	}
 	reply, err := await(ctx, cmdAcquire, replyTimeout)
 	if err != nil {
-		return got, ended(ctx, err)
+		return connected, got, ended(ctx, err)
 	}
 	if isFalse(reply["acquire_status"]) || isFalse(reply["command_status"]) {
-		return got, fmt.Errorf("the game server refused External scoreboard slot %d: it is not in the licence, or a screen is using it", c.cfg.Slot)
+		return connected, got, fmt.Errorf("the game server refused External scoreboard slot %d: it is not in the licence, or a screen is using it", c.cfg.Slot)
 	}
 	if err := send(map[string]any{"command": cmdRegister, "event": eventFull, "register": true}, replyTimeout); err != nil {
-		return got, fmt.Errorf("could not ask for the scoreboard: %w", err)
+		return connected, got, fmt.Errorf("could not ask for the scoreboard: %w", err)
 	}
 	// Its status is not read: false can mean only that nothing changed. A
 	// scoreboard that never comes is caught by the silence check below.
 	if _, err = await(ctx, cmdRegister, replyTimeout); err != nil {
-		return got, ended(ctx, err)
+		return connected, got, ended(ctx, err)
 	}
+	connected = true
 	c.setState(StateConnected, "")
+	log.Printf("[agent] scoreboard: connected to %s on External slot %d", conn.RemoteAddr(), c.cfg.Slot)
 
 	tick := time.NewTicker(c.tick)
 	defer tick.Stop()
@@ -265,16 +273,16 @@ func (c *Client) session(ctx context.Context) (got bool, err error) {
 				got = c.keep(m) || got
 			}
 		case err := <-readErr:
-			return got, fmt.Errorf("connection lost: %w", err)
+			return connected, got, fmt.Errorf("connection lost: %w", err)
 		case <-tick.C:
 			if !c.wanted() {
-				return got, nil
+				return connected, got, nil
 			}
 			if c.cfg.Wanted() && time.Since(heard) > c.silence {
-				return got, errors.New("connected, but the game server sent no scoreboard")
+				return connected, got, errors.New("connected, but the game server sent no scoreboard")
 			}
 		case <-ctx.Done():
-			return got, nil
+			return connected, got, nil
 		}
 	}
 }
