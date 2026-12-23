@@ -107,8 +107,8 @@ Settings can also come from a `KEY=VALUE` file — the same lines as
 ## The live scoreboard
 
 With `ENABLE_SCOREBOARD=true` the agent reads the game server's scoreboard
-while a game is on and keeps the latest one: each player's alias, score and
-team. It goes to Overwatch with the telemetry and is served on the admin API at
+while a game is on and keeps the latest one: each player's alias, score,
+team, bases destroyed and targets hit. It goes to Overwatch with the telemetry and is served on the admin API at
 `GET /api/scoreboard`. The last game's scores stay until the next game.
 
 The game server allows one connection for each External scoreboard slot in the

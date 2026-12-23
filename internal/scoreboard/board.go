@@ -17,6 +17,16 @@ type Player struct {
 	TeamID *int   `json:"team_id"`
 	Team   string `json:"team"`
 	Score  *int   `json:"score"`
+	// Bases is each team's base the player has destroyed; null when the game
+	// server doesn't say, empty when they have destroyed none.
+	Bases   []Base `json:"bases"`
+	Targets *int   `json:"targets"` // targets hit
+}
+
+// Base is how many times a player destroyed one team's base.
+type Base struct {
+	TeamID int `json:"team_id"`
+	Count  int `json:"count"`
 }
 
 // Board is the scoreboard at one moment.
@@ -212,6 +222,25 @@ func kind(v any) string {
 	return "unknown"
 }
 
+// basesOf reads whose bases a player has destroyed. The fields number the
+// teams from 1, team IDs from 0.
+func basesOf(p fields) []Base {
+	var out []Base
+	for team := 1; team <= 8; team++ {
+		n := p.number(fmt.Sprintf("team_%d_base_destroys", team))
+		if n == nil {
+			continue
+		}
+		if out == nil {
+			out = []Base{}
+		}
+		if *n > 0 {
+			out = append(out, Base{TeamID: team - 1, Count: *n})
+		}
+	}
+	return out
+}
+
 // parseBoard reads a snapshot message. unread names the player fields the
 // game server sent when none of them was a score or an alias, so that a
 // version with other names says which ones it uses. Names only, never values.
@@ -232,7 +261,8 @@ func parseBoard(msg fields, now time.Time) (b Board, unread []string) {
 	var names []string
 	players := entries(data.first("player_data"), "player_id", "id")
 	// playing marks who is in the game. When it marks nobody, it can't be
-	// telling the players apart, so everyone listed is shown.
+	// telling the players apart, so everyone listed is shown. One live venue
+	// marks nobody for the whole game, and lists players as their packs join.
 	anyPlaying := false
 	for _, p := range players {
 		anyPlaying = anyPlaying || !isFalse(p["playing"])
@@ -248,10 +278,12 @@ func parseBoard(msg fields, now time.Time) (b Board, unread []string) {
 			continue
 		}
 		row := Player{
-			ID:     id,
-			Alias:  p.text("alias", "player_alias"),
-			TeamID: p.number("team_id", "tid", "player_team"),
-			Score:  p.number("score", "player_score"),
+			ID:      id,
+			Alias:   p.text("alias", "player_alias"),
+			TeamID:  p.number("team_id", "tid", "player_team"),
+			Score:   p.number("score", "player_score"),
+			Bases:   basesOf(p),
+			Targets: p.number("target_hits"),
 		}
 		if row.TeamID != nil {
 			row.Team = teams[*row.TeamID].text("name", "team_name", "alias")

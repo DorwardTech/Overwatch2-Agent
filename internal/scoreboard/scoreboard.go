@@ -81,6 +81,8 @@ type Client struct {
 	// What this connection has logged about its scoreboards; session's
 	// goroutine only.
 	saidPlayers, saidEmpty bool
+	// emptySince is when a game's scoreboards began to come without players.
+	emptySince time.Time
 	// sawPlaying is set once a player was marked as playing.
 	sawPlaying bool
 }
@@ -268,6 +270,7 @@ func (c *Client) session(ctx context.Context) (connected, got bool, err error) {
 	}
 	connected = true
 	c.saidPlayers, c.saidEmpty, c.sawPlaying = false, false, false
+	c.emptySince = time.Time{}
 	c.setState(StateConnected, "")
 	log.Printf("[agent] scoreboard: connected to %s on External slot %d", conn.RemoteAddr(), c.cfg.Slot)
 
@@ -309,8 +312,15 @@ func ended(ctx context.Context, err error) error {
 func (c *Client) keep(m fields) bool {
 	b, unread := parseBoard(m, time.Now())
 	if len(b.Players) == 0 {
-		// Only once a game is under way: before it, no players is normal.
-		if !c.saidEmpty && !c.saidPlayers && (b.ServerMode == nil || *b.ServerMode == modeInProgress) {
+		// No players is normal before a game and for its first seconds, while
+		// the packs join (seen live: 15 s). Only longer than that is a fault.
+		if c.saidEmpty || c.saidPlayers || (b.ServerMode != nil && *b.ServerMode != modeInProgress) {
+			return false
+		}
+		if c.emptySince.IsZero() {
+			c.emptySince = time.Now()
+		}
+		if time.Since(c.emptySince) > c.silence {
 			c.saidEmpty = true
 			log.Printf("[agent] scoreboard: the game server sent a scoreboard with no players the agent could read: %s", layout(m))
 		}
@@ -324,10 +334,11 @@ func (c *Client) keep(m fields) bool {
 	c.sawPlaying = c.sawPlaying || !b.unmarked
 	if !c.saidPlayers {
 		c.saidPlayers = true
+		note := ""
 		if b.unmarked {
-			log.Printf("[agent] scoreboard: no player is marked as playing, so everyone listed is shown: %s", layout(m))
+			note = "; none is marked as playing, so everyone listed is shown"
 		}
-		log.Printf("[agent] scoreboard: receiving scores for %d players", len(b.Players))
+		log.Printf("[agent] scoreboard: receiving scores for %d players so far%s", len(b.Players), note)
 	}
 	c.mu.Lock()
 	first := len(unread) > 0 && len(c.status.UnreadFields) == 0
