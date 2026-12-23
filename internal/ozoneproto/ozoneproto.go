@@ -24,22 +24,26 @@ const (
 // Payloads are bounded by MaxPayload, so the length always fits the uint32 header
 // field; an over-size payload (never expected in practice) is capped defensively
 // rather than overflowing the length.
-func Frame(payload []byte) []byte {
+func Frame(payload []byte) []byte { return FrameWith(TokenByte, payload) }
+
+// FrameWith is Frame with another API's token byte: the framing is the same on
+// each of the game server's framed ports, and only the token differs.
+func FrameWith(token byte, payload []byte) []byte {
 	if len(payload) > MaxPayload {
 		payload = payload[:MaxPayload]
 	}
-	n := len(payload) // 0 <= n <= MaxPayload, so it fits in uint32
-	out := make([]byte, HeaderSize+n)
-	binary.LittleEndian.PutUint32(out[:4], uint32(n))
-	out[4] = TokenByte
-	copy(out[HeaderSize:], payload)
-	return out
+	header := [HeaderSize]byte{4: token}
+	binary.LittleEndian.PutUint32(header[:4], uint32(len(payload))) // at most MaxPayload, so it fits
+	return append(header[:], payload...)
 }
 
 // ReadFrame reads exactly one framed message from r and returns the JSON payload.
 // It validates the token byte and the length bound.
-func ReadFrame(r io.Reader) ([]byte, error) {
-	length, err := ReadHeader(r)
+func ReadFrame(r io.Reader) ([]byte, error) { return ReadFrameWith(TokenByte, r) }
+
+// ReadFrameWith is ReadFrame for another API's token byte (see FrameWith).
+func ReadFrameWith(token byte, r io.Reader) ([]byte, error) {
+	length, err := readHeader(token, r)
 	if err != nil {
 		return nil, err
 	}
@@ -53,12 +57,14 @@ func ReadFrame(r io.Reader) ([]byte, error) {
 // a reader can apply its own, tighter length cap (a request frame is a few
 // dozen bytes, not the 10 MiB a response may need) and put a deadline on the
 // body without also timing out a client that is simply idle between commands.
-func ReadHeader(r io.Reader) (int, error) {
+func ReadHeader(r io.Reader) (int, error) { return readHeader(TokenByte, r) }
+
+func readHeader(token byte, r io.Reader) (int, error) {
 	header := make([]byte, HeaderSize)
 	if _, err := io.ReadFull(r, header); err != nil {
 		return 0, err
 	}
-	if header[4] != TokenByte {
+	if header[4] != token {
 		return 0, fmt.Errorf("ozoneproto: unexpected token byte 0x%x", header[4])
 	}
 	length := int(binary.LittleEndian.Uint32(header[:4]))

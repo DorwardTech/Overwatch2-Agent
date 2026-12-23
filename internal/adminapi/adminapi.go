@@ -9,6 +9,7 @@
 //	GET  /api/overview      cache + game-state summary
 //	GET  /api/games         cached game metadata
 //	GET  /api/games/{n}     verbatim "all" payload for one game
+//	GET  /api/scoreboard    latest live scoreboard
 //	POST /api/resync        trigger an idle-gated cache refresh
 //	POST /api/purge         drop all cached games
 //	POST /api/collect       pull games from central (Overwatch) into the cache
@@ -43,6 +44,9 @@ type Backend interface {
 	Games() []store.GameMeta
 	GameRaw(gameNumber int) ([]byte, bool)
 	Overview() map[string]any
+	// Scoreboard is the latest live scoreboard, with whether it is switched on
+	// and how its connection stands.
+	Scoreboard() map[string]any
 	Resync()
 	Purge() (int, error)
 	// Collect pulls games from central (Overwatch) into the cache for the window
@@ -110,6 +114,7 @@ func (s *Server) apiRoutes() http.Handler {
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/games", s.handleGames)
 	mux.HandleFunc("GET /api/games/{n}", s.handleGame)
+	mux.HandleFunc("GET /api/scoreboard", s.handleScoreboard)
 	mux.HandleFunc("POST /api/resync", s.handleResync)
 	mux.HandleFunc("POST /api/purge", s.handlePurge)
 	mux.HandleFunc("POST /api/collect", s.handleCollect)
@@ -158,6 +163,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 
 func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.backend.Overview())
+}
+
+func (s *Server) handleScoreboard(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.Scoreboard())
 }
 
 func (s *Server) handleGames(w http.ResponseWriter, _ *http.Request) {
