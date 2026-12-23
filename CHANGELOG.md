@@ -6,6 +6,19 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.16.0] — 2026-12-23
+
+The live scoreboard can now show which bases each player has destroyed and how many targets they have hit. There is nothing to set up. Docker venues pull the 1.16.0 image; Windows venues run the 1.16.0 installer.
+
+### Added
+
+- **Bases destroyed and targets hit, for each player on the live scoreboard.** Overwatch shows them once the venue is on this version. Other software at the venue can read them from `GET /api/scoreboard`.
+
+### Changed
+
+- **The log no longer reports a scoreboard problem at the start of a normal game.** The scoreboard has no players for the first few seconds, until the packs join. The agent now reports a problem only if there are still no players after a minute.
+- **The message that scores have started arriving is shorter.** It no longer lists every field the game server sent.
+
 ## [1.15.2] — 2026-12-23
 
 A fix for a live scoreboard that connects but shows no scores. Docker venues pull the 1.15.2 image; Windows venues run the 1.15.2 installer.

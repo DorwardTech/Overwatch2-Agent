@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,10 @@ func TestAMissingScoreIsNotZeroAndNamesTheFields(t *testing.T) {
 	}})
 	if len(b.Players) != 1 || b.Players[0].Alias != "ACE" || b.Players[0].Score != nil {
 		t.Errorf("players = %+v", b.Players)
+	}
+	// Not sent is not none.
+	if b.Players[0].Bases != nil || b.Players[0].Targets != nil {
+		t.Errorf("bases, targets = %v, %v", b.Players[0].Bases, b.Players[0].Targets)
 	}
 	if strings.Join(unread, ",") != "alias,points" {
 		t.Errorf("unread = %v", unread)
@@ -249,7 +254,7 @@ func TestNobodyMarkedAsPlaying(t *testing.T) {
 	r.sim.Show(over)
 	r.game.Store(true)
 	eventually(t, "everyone listed", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 4 })
-	if !logged.has("no player is marked as playing") {
+	if !logged.has("none is marked as playing") {
 		t.Error("the log does not say so")
 	}
 	r.sim.Show(snapshot())
@@ -272,5 +277,66 @@ func TestAScoreboardWithNoReadablePlayersIsDescribedInTheLog(t *testing.T) {
 	})
 	if logged.has("VENOM") || logged.has("Secret") || logged.has("900") {
 		t.Error("a value was logged")
+	}
+}
+
+// live is laid out as a live venue sent it (23 Dec 2026), with made-up values
+// and only some of its fields: nobody is marked as playing, all game long.
+func live(players ...int) map[string]any {
+	data := map[string]any{}
+	for _, id := range players {
+		data[strconv.Itoa(id)] = map[string]any{
+			"player_id": id, "alias": "P" + strconv.Itoa(id), "score": id * 10, "team_id": id % 2, "rank": 1,
+			"playing": false, "player_status": 1, "pack_status": 1, "eliminated": 0, "health": 1,
+			"member_id": 555001, "o_member_id": 555002, "qr_code": "555003", "puckrfid": "555004",
+			"target_hits": id, "base_destroys": 3, "team_1_base_destroys": 0, "team_2_base_destroys": 1, "team_8_base_destroys": 2,
+			"card_int_uid": []any{}, "achievements": []any{}, "member_inventory_list": map[string]any{}, "xp_array": []any{0, 0, 0},
+		}
+	}
+	packs := map[string]any{}
+	for id := 1; id <= 42; id++ {
+		packs[strconv.Itoa(id)] = false
+	}
+	teams := map[string]any{}
+	if len(players) > 0 {
+		for id, name := range []string{"Red", "Blue", "Green"} {
+			teams[strconv.Itoa(id)] = map[string]any{"team_id": id, "name": name, "players": 1, "rank": 1, "score": 10}
+		}
+	}
+	return map[string]any{
+		"SERVER_MODE": 6, "GAME_TYPE": 1, "GAME_NUMBER": 4261, "GAME_NAME": "Team", "GAME_TIME": 464, "GAME_DURATION": 480,
+		"PLAYERS_TOTAL": len(players), "PLAYER_LIST": packs, "TEAM_PACKS": []any{0, 0, 0, 0, 0, 0, 0, 0},
+		"TEAMS_PLAYING_TOTAL": []any{0, 0, 0, 0, 0, 0, 0, 0}, "TEAM_DATA": teams, "PLAYER_DATA": data,
+	}
+}
+
+// At a live venue a game starts with no players and they are listed as their
+// packs join. That is no fault, so the log must not call it one.
+func TestALiveGameFillsUpAsPacksJoin(t *testing.T) {
+	r, logged := startLogged(t)
+	r.sim.Show(live())
+	r.game.Store(true)
+	eventually(t, "the connection", func() bool { return logged.has("connected to ") })
+	time.Sleep(30 * time.Millisecond)
+	r.sim.Show(live(1, 2))
+	eventually(t, "the first players", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 2 })
+	r.sim.Show(live(1, 2, 3))
+	eventually(t, "a later player", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 3 })
+
+	b, _ := r.c.Latest()
+	if p := b.Players[0]; p.Alias != "P3" || p.Team != "Blue" || *p.Score != 30 {
+		t.Errorf("first row = %+v", p)
+	}
+	if p := b.Players[0]; p.Targets == nil || *p.Targets != 3 || len(p.Bases) != 2 || p.Bases[0] != (Base{1, 1}) || p.Bases[1] != (Base{7, 2}) {
+		t.Errorf("bases and targets = %+v %v", p.Bases, p.Targets)
+	}
+	if raw, _ := json.Marshal(b); strings.Contains(string(raw), "5550") {
+		t.Errorf("a member or card number in %s", raw)
+	}
+	if logged.has("no players the agent could read") {
+		t.Error("a normal start was logged as a fault")
+	}
+	if !logged.has("receiving scores for 2 players so far; none is marked as playing") {
+		t.Error("the log does not say scores are arriving")
 	}
 }
