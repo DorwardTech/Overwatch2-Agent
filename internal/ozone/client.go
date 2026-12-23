@@ -274,6 +274,12 @@ func (c *Client) keep(data []byte) {
 //
 // Not safe for concurrent use: one call at a time, as the poll loop makes them.
 func (c *Client) Command(cmd string) (map[string]any, error) {
+	return c.request(cmd, map[string]any{"CMD": cmd}, replyTimeout)
+}
+
+// request sends msg, a cmd request, and waits up to wait for its reply. See
+// Command for which frame that is.
+func (c *Client) request(cmd string, msg map[string]any, wait time.Duration) (map[string]any, error) {
 	// Everything received so far came before this request, so none of it is
 	// the reply.
 drain:
@@ -295,16 +301,16 @@ drain:
 
 	sent := time.Now()
 	_ = c.conn.SetWriteDeadline(sent.Add(5 * time.Second))
-	if err := c.conn.WriteJSON(map[string]string{"CMD": cmd}); err != nil {
+	if err := c.conn.WriteJSON(msg); err != nil {
 		return nil, err
 	}
 
-	timer := time.NewTimer(replyTimeout)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for foreign := 0; ; {
 		f, err := c.next(timer.C)
 		if errors.Is(err, errNoFrame) {
-			return nil, fmt.Errorf("%s: no reply within %s", cmd, replyTimeout)
+			return nil, fmt.Errorf("%s: %w within %s", cmd, ErrNoReply, wait)
 		}
 		if err != nil {
 			return nil, err
