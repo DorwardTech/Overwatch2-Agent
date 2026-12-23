@@ -198,12 +198,7 @@ func (l *logBuffer) has(s string) bool {
 // Someone at the venue reads the log to see whether the scoreboard is
 // connected, and on which slot.
 func TestTheLogSaysWhenItConnectsAndOnWhichSlot(t *testing.T) {
-	logged := &logBuffer{}
-	old := log.Writer()
-	log.SetOutput(logged)
-	t.Cleanup(func() { log.SetOutput(old) })
-
-	r := start(t)
+	r, logged := startLogged(t)
 	r.sim.Refuse(true)
 	r.sim.Show(snapshot())
 	eventually(t, "the slot named before any game", func() bool { return logged.has("on, using External slot 1") })
@@ -214,6 +209,68 @@ func TestTheLogSaysWhenItConnectsAndOnWhichSlot(t *testing.T) {
 	}
 	r.sim.Refuse(false)
 	eventually(t, "the connection", func() bool { return logged.has("connected to " + r.sim.Addr() + " on External slot 1") })
+	eventually(t, "scores", func() bool { return logged.has("receiving scores for 3 players") })
 	r.game.Store(false)
 	eventually(t, "the slot given back", func() bool { return logged.has("External slot 1 given back") })
+}
+
+// startLogged is start with the log captured.
+func startLogged(t *testing.T) (*rig, *logBuffer) {
+	t.Helper()
+	logged := &logBuffer{}
+	old := log.Writer()
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return start(t), logged
+}
+
+func TestPlayersAreReadInTheOtherShapesTheyCouldComeIn(t *testing.T) {
+	list := []any{
+		map[string]any{"player_id": 8, "alias": "VENOM", "score": 900, "team_id": 0, "playing": 1},
+		map[string]any{"player_id": 9, "alias": "SPARE", "score": 0, "team_id": 0, "playing": 0},
+	}
+	text, _ := json.Marshal(list)
+	for name, players := range map[string]any{"list": list, "text": string(text)} {
+		b, _ := parse(t, map[string]any{"command": "evt_full", "command_data": map[string]any{"PLAYER_DATA": players}})
+		if len(b.Players) != 1 || b.Players[0].Alias != "VENOM" {
+			t.Errorf("%s: players = %+v", name, b.Players)
+		}
+	}
+}
+
+// If nobody is marked as playing the mark can't be trusted, but once somebody
+// has been, it only means the game is over.
+func TestNobodyMarkedAsPlaying(t *testing.T) {
+	over := snapshot()
+	for _, p := range over["PLAYER_DATA"].(map[string]any) {
+		p.(map[string]any)["playing"] = false
+	}
+	r, logged := startLogged(t)
+	r.sim.Show(over)
+	r.game.Store(true)
+	eventually(t, "everyone listed", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 4 })
+	if !logged.has("no player is marked as playing") {
+		t.Error("the log does not say so")
+	}
+	r.sim.Show(snapshot())
+	eventually(t, "those playing", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 3 })
+	r.sim.Show(over)
+	time.Sleep(50 * time.Millisecond)
+	if b, _ := r.c.Latest(); len(b.Players) != 3 {
+		t.Errorf("%d players once the game was over", len(b.Players))
+	}
+}
+
+// The first venue to try it got a scoreboard every second and no players, and
+// nothing said why. The log now gives the layout, and never a value.
+func TestAScoreboardWithNoReadablePlayersIsDescribedInTheLog(t *testing.T) {
+	r, logged := startLogged(t)
+	r.sim.Show(map[string]any{"SERVER_MODE": 6, "PLAYERS": map[string]any{"VENOM": map[string]any{"score": 900}}, "GAME_NAME": "Secret"})
+	r.game.Store(true)
+	eventually(t, "the layout", func() bool {
+		return logged.has("no players the agent could read") && logged.has("players (object of 1)") && logged.has("each in players has score (number)")
+	})
+	if logged.has("VENOM") || logged.has("Secret") || logged.has("900") {
+		t.Error("a value was logged")
+	}
 }

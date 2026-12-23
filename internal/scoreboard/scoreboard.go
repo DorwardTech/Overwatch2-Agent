@@ -30,6 +30,8 @@ const (
 	cmdRegister  = "cmd_register_events"
 	eventFull    = "evt_full"
 	replyTimeout = 10 * time.Second
+	// modeInProgress is the server mode while a game is being played.
+	modeInProgress = 6
 	// releaseTimeout bounds giving the slot back, so stopping is never held up.
 	releaseTimeout = 2 * time.Second
 )
@@ -75,6 +77,12 @@ type Client struct {
 	status Status
 
 	lastWanted time.Time // Run goroutine only
+
+	// What this connection has logged about its scoreboards; session's
+	// goroutine only.
+	saidPlayers, saidEmpty bool
+	// sawPlaying is set once a player was marked as playing.
+	sawPlaying bool
 }
 
 // New makes a Client. Nothing connects until Run sees a game.
@@ -259,6 +267,7 @@ func (c *Client) session(ctx context.Context) (connected, got bool, err error) {
 		return connected, got, ended(ctx, err)
 	}
 	connected = true
+	c.saidPlayers, c.saidEmpty, c.sawPlaying = false, false, false
 	c.setState(StateConnected, "")
 	log.Printf("[agent] scoreboard: connected to %s on External slot %d", conn.RemoteAddr(), c.cfg.Slot)
 
@@ -300,7 +309,25 @@ func ended(ctx context.Context, err error) error {
 func (c *Client) keep(m fields) bool {
 	b, unread := parseBoard(m, time.Now())
 	if len(b.Players) == 0 {
+		// Only once a game is under way: before it, no players is normal.
+		if !c.saidEmpty && !c.saidPlayers && (b.ServerMode == nil || *b.ServerMode == modeInProgress) {
+			c.saidEmpty = true
+			log.Printf("[agent] scoreboard: the game server sent a scoreboard with no players the agent could read: %s", layout(m))
+		}
 		return false
+	}
+	if b.unmarked && c.sawPlaying {
+		// The game is over and everyone has stopped playing: the scores of
+		// those who played stay up.
+		return false
+	}
+	c.sawPlaying = c.sawPlaying || !b.unmarked
+	if !c.saidPlayers {
+		c.saidPlayers = true
+		if b.unmarked {
+			log.Printf("[agent] scoreboard: no player is marked as playing, so everyone listed is shown: %s", layout(m))
+		}
+		log.Printf("[agent] scoreboard: receiving scores for %d players", len(b.Players))
 	}
 	c.mu.Lock()
 	first := len(unread) > 0 && len(c.status.UnreadFields) == 0
