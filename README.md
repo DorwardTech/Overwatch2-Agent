@@ -192,8 +192,7 @@ curl -i -X POST "$CENTRAL_API_URL" \
 
 ## Control panel
 
-When the cache/proxy is enabled, set `ADMIN_API_ADDR` (e.g. `0.0.0.0:8097`) and
-`ADMIN_API_TOKEN` to expose a small browser control panel plus a JSON API. Open
+Set `ADMIN_API_ADDR` (e.g. `0.0.0.0:8097`) and `ADMIN_API_TOKEN` to expose a small browser control panel plus a JSON API. Open
 `http://<agent-host>:8097/` in a browser, enter the admin token, and you get
 buttons to view the agent's status, list cached games (and their raw payloads),
 trigger an idle-gated **resync**, or **purge** the cache — no curl needed.
@@ -213,7 +212,21 @@ LAN only** — never expose it publicly. The JSON API is also available directly
 | `POST` | `/api/purge` | drop all cached games |
 | `POST` | `/api/collect` | pull games from central into the cache (`?from=&to=`, optional) |
 
-All `/api/*` calls require `Authorization: Bearer <ADMIN_API_TOKEN>`.
+All `/api/*` calls require `Authorization: Bearer <ADMIN_API_TOKEN>`. The game
+endpoints need the cache; the others work without it.
+
+**Live scores and events for other software.** A scoreboard screen or lighting
+controller on the venue's network can read `/api/scoreboard` (needs
+`ENABLE_SCOREBOARD=true`) and `/api/bus-events` (on by default) once a second:
+
+```bash
+curl -s -H "Authorization: Bearer $ADMIN_API_TOKEN" http://<agent-host>:8097/api/scoreboard
+curl -s -H "Authorization: Bearer $ADMIN_API_TOKEN" "http://<agent-host>:8097/api/bus-events?limit=20"
+```
+
+Every field, limit and error is in the
+[API reference](https://ow2.lasertag.net.au/agent/api). The token can also clear
+the cache, so give it only to software you trust.
 
 ## Health
 
