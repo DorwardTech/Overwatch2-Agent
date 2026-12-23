@@ -6,6 +6,18 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.15.2] — 2026-12-23
+
+A fix for a live scoreboard that connects but shows no scores. Docker venues pull the 1.15.2 image; Windows venues run the 1.15.2 installer.
+
+### Fixed
+
+- **The live scoreboard could stay empty for a whole game.** The agent connected, but couldn't find the players in what the game server sent. It now accepts more ways of listing them.
+
+### Added
+
+- **More in the log about the scoreboard.** The log says when scores start arriving and for how many players. If the agent can't read the players, it lists the names of the fields it was sent, never players' names or scores.
+
 ## [1.15.1] — 2026-12-23
 
 The agent's log now shows what the live scoreboard is doing, to help with troubleshooting. Docker venues pull the 1.15.1 image; Windows venues run the 1.15.1 installer.

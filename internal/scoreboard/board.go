@@ -2,6 +2,7 @@ package scoreboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -27,6 +28,9 @@ type Board struct {
 	GameDuration *int      `json:"game_duration"`
 	CapturedAt   time.Time `json:"captured_at"`
 	Players      []Player  `json:"players"`
+
+	// unmarked is set when no player listed is marked as playing.
+	unmarked bool
 }
 
 // fields is a JSON object with its keys in lower case. The game server writes
@@ -43,6 +47,19 @@ func fieldsOf(v any) (fields, bool) {
 		out[strings.ToLower(k)] = val
 	}
 	return out, true
+}
+
+// decoded is v, or what it holds when it is JSON sent as text.
+func decoded(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	var out any
+	if json.Unmarshal([]byte(s), &out) != nil {
+		return v
+	}
+	return out
 }
 
 // first is the value of the first of keys that is present and not null.
@@ -89,21 +106,26 @@ func whole(v any) *int {
 // or a list whose entries carry their own.
 func entries(v any, idKeys ...string) map[int]fields {
 	out := map[int]fields{}
-	switch c := v.(type) {
+	add := func(id *int, e any) {
+		f, ok := fieldsOf(decoded(e))
+		if !ok {
+			return
+		}
+		if id == nil {
+			id = f.number(idKeys...)
+		}
+		if id != nil {
+			out[*id] = f
+		}
+	}
+	switch c := decoded(v).(type) {
 	case map[string]any:
 		for k, e := range c {
-			id := whole(k)
-			if f, ok := fieldsOf(e); ok && id != nil {
-				out[*id] = f
-			}
+			add(whole(k), e)
 		}
 	case []any:
 		for _, e := range c {
-			if f, ok := fieldsOf(e); ok {
-				if id := f.number(idKeys...); id != nil {
-					out[*id] = f
-				}
-			}
+			add(nil, e)
 		}
 	}
 	return out
@@ -114,21 +136,87 @@ func isSnapshot(msg fields) bool {
 	return msg.text("command") == eventFull || msg.text("event") == eventFull
 }
 
+// dataOf is the part of a snapshot message that holds the scoreboard: its
+// command_data, or the message itself.
+func dataOf(msg fields) fields {
+	if data, ok := fieldsOf(decoded(msg["command_data"])); ok {
+		return data
+	}
+	return msg
+}
+
+// layout describes a snapshot whose players could not be read: the names and
+// kinds of its fields, and of the objects inside each. Never a value, nor a
+// key an object is kept under, which could be a player's name.
+func layout(msg fields) string {
+	data := dataOf(msg)
+	out := data.kinds()
+	names := make([]string, 0, len(data))
+	for k := range data {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		if inner, ok := sample(decoded(data[k])); ok {
+			out += "; each in " + k + " has " + inner.kinds()
+		}
+	}
+	return out
+}
+
+// sample is one of the objects a collection holds: the one with most fields.
+func sample(v any) (best fields, ok bool) {
+	consider := func(e any) {
+		if f, is := fieldsOf(decoded(e)); is && len(f) > len(best) {
+			best, ok = f, true
+		}
+	}
+	switch c := v.(type) {
+	case map[string]any:
+		for _, e := range c {
+			consider(e)
+		}
+	case []any:
+		for _, e := range c {
+			consider(e)
+		}
+	}
+	return best, ok
+}
+
+// kinds lists the fields' names and what kind of value each holds.
+func (f fields) kinds() string {
+	list := make([]string, 0, len(f))
+	for k, v := range f {
+		list = append(list, k+" ("+kind(v)+")")
+	}
+	sort.Strings(list)
+	return strings.Join(list, ", ")
+}
+
+func kind(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "nothing"
+	case bool:
+		return "yes/no"
+	case float64:
+		return "number"
+	case string:
+		return "text"
+	case []any:
+		return fmt.Sprintf("list of %d", len(x))
+	case map[string]any:
+		return fmt.Sprintf("object of %d", len(x))
+	}
+	return "unknown"
+}
+
 // parseBoard reads a snapshot message. unread names the player fields the
 // game server sent when none of them was a score or an alias, so that a
 // version with other names says which ones it uses. Names only, never values.
 func parseBoard(msg fields, now time.Time) (b Board, unread []string) {
-	data, ok := fieldsOf(msg["command_data"])
-	if !ok {
-		data = msg
-		if s, isText := msg["command_data"].(string); isText {
-			var m map[string]any
-			if json.Unmarshal([]byte(s), &m) == nil {
-				data, _ = fieldsOf(m)
-			}
-		}
-	}
-
+	data := dataOf(msg)
 	b = Board{
 		GameNumber:   data.number("game_number"),
 		GameName:     data.text("game_name"),
@@ -142,13 +230,21 @@ func parseBoard(msg fields, now time.Time) (b Board, unread []string) {
 	teams := entries(data.first("team_data"), "team_id", "id")
 	aliases, scores := false, false
 	var names []string
-	for id, p := range entries(data.first("player_data"), "player_id", "id") {
+	players := entries(data.first("player_data"), "player_id", "id")
+	// playing marks who is in the game. When it marks nobody, it can't be
+	// telling the players apart, so everyone listed is shown.
+	anyPlaying := false
+	for _, p := range players {
+		anyPlaying = anyPlaying || !isFalse(p["playing"])
+	}
+	b.unmarked = !anyPlaying && len(players) > 0
+	for id, p := range players {
 		if names == nil {
 			for k := range p {
 				names = append(names, k)
 			}
 		}
-		if playing, ok := p["playing"].(bool); ok && !playing {
+		if anyPlaying && isFalse(p["playing"]) {
 			continue
 		}
 		row := Player{
