@@ -75,7 +75,7 @@ type Config struct {
 	PrintServerKeepOpen bool
 
 	// Live scoreboard (off by default: it takes one of the venue's licensed
-	// External scoreboard slots during games, which its own screens also use).
+	// External scoreboard slots, which its own screens also use).
 	ScoreboardEnabled   bool   // ENABLE_SCOREBOARD
 	ScoreboardSlot      int    // SCOREBOARD_SLOT: which External slot, from 1 as the licence numbers them
 	OzoneScoreboardPort string // OZONE_SCOREBOARD_PORT

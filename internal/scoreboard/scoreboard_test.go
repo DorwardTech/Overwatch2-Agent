@@ -99,7 +99,7 @@ type rig struct {
 	done chan struct{}
 }
 
-func start(t *testing.T) *rig {
+func start(t *testing.T, set ...func(*Client)) *rig {
 	t.Helper()
 	r := &rig{sim: ozonesim.NewScoreboard(), done: make(chan struct{})}
 	r.sim.Every = 5 * time.Millisecond
@@ -111,6 +111,9 @@ func start(t *testing.T) *rig {
 	r.c = New(Config{Port: port, Slot: 1, Host: func() string { return host }, Wanted: r.game.Load})
 	r.c.tick, r.c.linger, r.c.silence = 5*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
 	r.c.retryFirst, r.c.retryMax = 20*time.Millisecond, 20*time.Millisecond
+	for _, f := range set {
+		f(r.c)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.stop = cancel
 	go func() { defer close(r.done); r.c.Run(ctx) }()
@@ -128,26 +131,111 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("never: %s", what)
 }
 
-// The slot belongs to the venue: taken for the game, given back after it.
-func TestTheSlotIsHeldOnlyForTheGame(t *testing.T) {
-	r := start(t)
+// The slot is taken once and kept, and between games the final scores stay as
+// they were, whatever the game server sends.
+func TestTheSlotIsKeptBetweenGames(t *testing.T) {
+	r, logged := startLogged(t)
 	r.sim.Show(snapshot())
+	eventually(t, "the slot", func() bool { return r.c.Status().State == StateConnected })
 	time.Sleep(50 * time.Millisecond)
-	if n, _ := r.sim.Slots(); n != 0 {
-		t.Fatalf("took the slot %d time(s) with no game on", n)
+	if _, ok := r.c.Latest(); ok {
+		t.Fatal("kept a scoreboard with no game on")
 	}
 
 	r.game.Store(true)
 	eventually(t, "a scoreboard", func() bool { _, ok := r.c.Latest(); return ok })
+	r.game.Store(false)
+	time.Sleep(2 * r.c.linger)
+	final, _ := r.c.Latest()
+	r.sim.Show(live(1, 2))
+	// Longer than a silent game is allowed.
+	time.Sleep(2 * r.c.silence)
+	if b, _ := r.c.Latest(); !b.CapturedAt.Equal(final.CapturedAt) || len(b.Players) != 3 {
+		t.Errorf("the final scores changed between games: %+v", b)
+	}
+
+	r.game.Store(true)
+	eventually(t, "the next game's scores", func() bool { b, _ := r.c.Latest(); return len(b.Players) == 2 })
+	eventually(t, "the next game in the log", func() bool { return logged.has("receiving scores for 2 players") })
+	if took, gave := r.sim.Slots(); took != 1 || gave != 0 {
+		t.Errorf("took the slot %d time(s), gave it back %d", took, gave)
+	}
+}
+
+// A game server may send nothing between games, and the first scoreboard of a
+// game may take a moment. Neither is a failure.
+func TestSilenceBetweenGamesIsNoFailure(t *testing.T) {
+	r := start(t)
+	eventually(t, "the slot", func() bool { return r.c.Status().State == StateConnected })
+	time.Sleep(2 * r.c.silence)
+	r.game.Store(true)
+	time.Sleep(r.c.silence / 2)
 	if s := r.c.Status(); s.State != StateConnected {
 		t.Errorf("status = %+v", s)
 	}
+	if took, _ := r.sim.Slots(); took != 1 {
+		t.Errorf("took the slot %d times", took)
+	}
+}
 
-	r.game.Store(false)
-	eventually(t, "the slot given back", func() bool { _, n := r.sim.Slots(); return n == 1 })
-	eventually(t, "waiting", func() bool { return r.c.Status().State == StateWaiting })
-	if b, ok := r.c.Latest(); !ok || len(b.Players) != 3 {
-		t.Error("the final scores did not stay up after the game")
+// A game server that keeps dropping the connection is reconnected to each
+// time, and logged once.
+func TestADroppedConnectionComesBackWithoutFillingTheLog(t *testing.T) {
+	r, logged := startLogged(t)
+	for n := 1; n <= 4; n++ {
+		eventually(t, "the slot", func() bool { took, _ := r.sim.Slots(); return took == n && r.c.Status().State == StateConnected })
+		r.sim.Drop()
+		eventually(t, "the loss noticed", func() bool { return r.c.Status().State == StateFailed })
+	}
+	eventually(t, "the slot again", func() bool { return r.c.Status().State == StateConnected })
+	if n := logged.count("connection lost"); n != 1 {
+		t.Errorf("logged %d losses", n)
+	}
+	if n := logged.count("connected to "); n != 2 { // at first, and after the loss it logged
+		t.Errorf("logged %d connections", n)
+	}
+}
+
+// A game server switched off for the night is logged once when it goes, and
+// once when it is back.
+func TestANightSwitchedOffIsLoggedOnce(t *testing.T) {
+	r, logged := startLogged(t)
+	eventually(t, "the slot", func() bool { return r.c.Status().State == StateConnected })
+	r.sim.Refuse(true)
+	r.sim.Drop()
+	eventually(t, "the refusal", func() bool { return strings.Contains(r.c.Status().Error, "refused") })
+	time.Sleep(5 * r.c.retryMax)
+	r.sim.Refuse(false)
+	eventually(t, "the slot again", func() bool { return r.c.Status().State == StateConnected })
+	for line, want := range map[string]int{"connection lost": 1, "refused External": 1, "connected to ": 2} {
+		if n := logged.count(line); n != want {
+			t.Errorf("logged %q %d times, not %d", line, n, want)
+		}
+	}
+}
+
+// After a night of failed tries the next one can be minutes away. A game
+// starting does not wait for it.
+func TestAGameStartingCutsTheWaitShort(t *testing.T) {
+	r := start(t, func(c *Client) { c.retryFirst, c.retryMax = time.Hour, time.Hour })
+	eventually(t, "the slot", func() bool { return r.c.Status().State == StateConnected })
+	r.sim.Drop()
+	eventually(t, "the loss noticed", func() bool { return r.c.Status().State == StateFailed })
+	r.sim.Show(snapshot())
+	r.game.Store(true)
+	eventually(t, "a scoreboard", func() bool { _, ok := r.c.Latest(); return ok })
+}
+
+func TestStoppingBetweenGamesGivesTheSlotBack(t *testing.T) {
+	r, logged := startLogged(t)
+	eventually(t, "the slot", func() bool { return r.c.Status().State == StateConnected })
+	r.stop()
+	<-r.done
+	if took, gave := r.sim.Slots(); took != 1 || gave != 1 {
+		t.Errorf("took %d, gave back %d", took, gave)
+	}
+	if !logged.has("External slot 1 given back") {
+		t.Error("the log does not say so")
 	}
 }
 
@@ -200,6 +288,12 @@ func (l *logBuffer) has(s string) bool {
 	return strings.Contains(l.b.String(), s)
 }
 
+func (l *logBuffer) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.b.String(), s)
+}
+
 // Someone at the venue reads the log to see whether the scoreboard is
 // connected, and on which slot.
 func TestTheLogSaysWhenItConnectsAndOnWhichSlot(t *testing.T) {
@@ -216,6 +310,7 @@ func TestTheLogSaysWhenItConnectsAndOnWhichSlot(t *testing.T) {
 	eventually(t, "the connection", func() bool { return logged.has("connected to " + r.sim.Addr() + " on External slot 1") })
 	eventually(t, "scores", func() bool { return logged.has("receiving scores for 3 players") })
 	r.game.Store(false)
+	r.stop()
 	eventually(t, "the slot given back", func() bool { return logged.has("External slot 1 given back") })
 }
 

@@ -73,6 +73,15 @@ func (s *Scoreboard) Refuse(refuse bool) {
 	s.refuse = refuse
 }
 
+// Drop closes the connection holding the slot, as a restart would.
+func (s *Scoreboard) Drop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.holder != nil {
+		_ = s.holder.Close()
+	}
+}
+
 // Slots returns how many times the slot was taken and given back.
 func (s *Scoreboard) Slots() (acquired, released int) {
 	s.mu.Lock()
