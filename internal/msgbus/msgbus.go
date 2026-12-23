@@ -1,6 +1,7 @@
 // Package msgbus is a client for O-Zone's External Message Bus (TCP 12111). The
-// bus is transmit-only: O-Zone pushes newline-delimited "[code, arg, ...]"
-// strings. Game lifecycle events (idle/start/abort/finish) drive the agent's
+// bus is transmit-only: O-Zone pushes "[code, arg, ...]" strings. Every event
+// can be kept and shared (see internal/busevents), and with ENABLE_MSG_BUS the
+// game lifecycle events (idle/start/abort/finish) also drive the agent's
 // game-state machine, which is the primary signal for idle-gating print-server
 // access (with WS SERVERMODE as a backstop).
 //
@@ -9,7 +10,6 @@
 package msgbus
 
 import (
-	"bufio"
 	"context"
 	"log"
 	"net"
@@ -126,10 +126,20 @@ func (c *Client) Run(ctx context.Context) {
 		}
 		log.Printf("[agent] message bus connected (%s)", addr)
 		c.connected.Store(true)
-		backoff = time.Second
+		since := time.Now()
 		c.consume(ctx, conn)
 		c.connected.Store(false)
 		_ = conn.Close()
+		// A connection that lasted starts the wait again. One closed straight
+		// away keeps growing it, so a server that turns us away is not
+		// dialled in a tight loop.
+		if time.Since(since) > maxBackoff {
+			backoff = time.Second
+		}
+		if !sleepCtx(ctx, backoff) {
+			return
+		}
+		backoff = nextBackoff(backoff)
 	}
 }
 
@@ -145,15 +155,48 @@ func (c *Client) consume(ctx context.Context, conn net.Conn) {
 		}
 	}()
 
-	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
-			continue
+	var s splitter
+	buf := make([]byte, 4096)
+	for {
+		n, err := conn.Read(buf)
+		s.feed(buf[:n], func(msg string) {
+			if ev, ok := Parse(msg); ok {
+				c.handler(ev)
+			}
+		})
+		if err != nil {
+			return
 		}
-		if ev, ok := Parse(line); ok {
-			c.handler(ev)
+	}
+}
+
+// maxMessage bounds one message. The longest is a handful of short fields.
+const maxMessage = 64 << 10
+
+// splitter cuts the bus's byte stream into "[...]" messages. Only the
+// brackets are promised: messages may be on their own lines or run together,
+// and a read may end anywhere inside one. Anything outside brackets is
+// skipped, and a message past maxMessage is dropped.
+type splitter struct {
+	buf  []byte
+	open bool
+}
+
+func (s *splitter) feed(b []byte, emit func(string)) {
+	for _, c := range b {
+		switch {
+		case !s.open:
+			if c == '[' {
+				s.open = true
+				s.buf = append(s.buf[:0], c)
+			}
+		case c == ']':
+			s.open = false
+			emit(string(append(s.buf, c)))
+		case len(s.buf) >= maxMessage:
+			s.open = false
+		default:
+			s.buf = append(s.buf, c)
 		}
 	}
 }
@@ -167,10 +210,13 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// maxBackoff caps the wait between connection attempts.
+const maxBackoff = 30 * time.Second
+
 func nextBackoff(d time.Duration) time.Duration {
 	d *= 2
-	if d > 30*time.Second {
-		return 30 * time.Second
+	if d > maxBackoff {
+		return maxBackoff
 	}
 	return d
 }

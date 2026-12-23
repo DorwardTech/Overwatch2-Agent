@@ -123,3 +123,31 @@ func TestRunWithoutAHostDoesNotDial(t *testing.T) {
 		t.Fatal("connected with no host")
 	}
 }
+
+// Only the brackets are promised: messages run together, on their own lines,
+// or cut anywhere by a read all come out the same.
+func TestSplitter(t *testing.T) {
+	want := []string{"[1000]", "[1001, 9, -1]", "[1003]"}
+	for _, stream := range []string{
+		"[1000][1001, 9, -1][1003]",
+		"junk [1000]\r\n[1001, 9, -1]\n\n[1003]\n[10",
+	} {
+		for size := 1; size <= len(stream); size++ {
+			var s splitter
+			var got []string
+			for at := 0; at < len(stream); at += size {
+				s.feed([]byte(stream[at:min(at+size, len(stream))]), func(m string) { got = append(got, m) })
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("reads of %d gave %q, want %q", size, got, want)
+			}
+		}
+	}
+
+	var s splitter
+	var got []string
+	s.feed(append(append([]byte("["), make([]byte, maxMessage*2)...), "][1000]"...), func(m string) { got = append(got, m) })
+	if !reflect.DeepEqual(got, []string{"[1000]"}) {
+		t.Fatalf("after an endless message: %q, want the next one", got)
+	}
+}

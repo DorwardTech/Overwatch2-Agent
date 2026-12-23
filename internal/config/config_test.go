@@ -56,6 +56,9 @@ func TestTheCacheDefaultsOffInTheAgent(t *testing.T) {
 	if cfg.ScoreboardEnabled {
 		t.Error("ENABLE_SCOREBOARD now defaults on — it takes a slot a venue's own screen may need")
 	}
+	if !cfg.BusEventsEnabled {
+		t.Error("ENABLE_BUS_EVENTS defaults off; listening asks nothing of the game server")
+	}
 }
 
 func centralEnv(t *testing.T) {

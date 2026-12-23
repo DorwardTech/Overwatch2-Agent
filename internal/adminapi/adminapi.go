@@ -7,6 +7,7 @@
 //
 //	GET  /                  static control-panel page (no secret; JS sends the token)
 //	GET  /api/overview      cache + game-state summary
+//	GET  /api/bus-events    recent message bus events
 //	GET  /api/games         cached game metadata
 //	GET  /api/games/{n}     verbatim "all" payload for one game
 //	GET  /api/scoreboard    latest live scoreboard
@@ -28,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"overwatch/agent/internal/busevents"
 	"overwatch/agent/internal/store"
 )
 
@@ -47,6 +49,9 @@ type Backend interface {
 	// Scoreboard is the latest live scoreboard, with whether it is switched on
 	// and how its connection stands.
 	Scoreboard() map[string]any
+	// BusEvents returns kept message bus events (see busevents.Recorder.Since);
+	// ok is false when they are turned off.
+	BusEvents(since int64, limit int) (page busevents.Page, ok bool)
 	Resync()
 	Purge() (int, error)
 	// Collect pulls games from central (Overwatch) into the cache for the window
@@ -112,6 +117,7 @@ func (s *Server) routes() http.Handler {
 func (s *Server) apiRoutes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
+	mux.HandleFunc("GET /api/bus-events", s.handleBusEvents)
 	mux.HandleFunc("GET /api/games", s.handleGames)
 	mux.HandleFunc("GET /api/games/{n}", s.handleGame)
 	mux.HandleFunc("GET /api/scoreboard", s.handleScoreboard)
@@ -167,6 +173,38 @@ func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleScoreboard(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.backend.Scoreboard())
+}
+
+// Bounds on how many events one request returns.
+const (
+	defaultBusEvents = 100
+	maxBusEvents     = 1000
+)
+
+func (s *Server) handleBusEvents(w http.ResponseWriter, r *http.Request) {
+	since, limit := int64(0), defaultBusEvents
+	if v := r.URL.Query().Get("since"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid 'since'"})
+			return
+		}
+		since = n
+	}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid 'limit'"})
+			return
+		}
+		limit = min(n, maxBusEvents)
+	}
+	page, ok := s.backend.BusEvents(since, limit)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "bus events are turned off (ENABLE_BUS_EVENTS)"})
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleGames(w http.ResponseWriter, _ *http.Request) {

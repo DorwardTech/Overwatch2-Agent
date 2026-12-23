@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"overwatch/agent/internal/busevents"
 	"overwatch/agent/internal/store"
 )
 
@@ -20,6 +21,14 @@ type fakeBackend struct {
 	collected int
 	lastFrom  time.Time
 	lastTo    time.Time
+	busOff    bool
+	busSince  int64
+	busLimit  int
+}
+
+func (f *fakeBackend) BusEvents(since int64, limit int) (busevents.Page, bool) {
+	f.busSince, f.busLimit = since, limit
+	return busevents.Page{Events: []busevents.Event{{Seq: 5, Code: 1009, Args: []any{0}}}, NextSince: 5}, !f.busOff
 }
 
 func (f *fakeBackend) Games() []store.GameMeta { return f.games }
@@ -238,3 +247,33 @@ func TestCollect(t *testing.T) {
 // The interface is satisfied by *app.App at compile time elsewhere; here we keep
 // the fake honest.
 var _ Backend = (*fakeBackend)(nil)
+
+func TestBusEvents(t *testing.T) {
+	s, b := newServer()
+	h := s.Handler()
+
+	if rec := do(t, h, "GET", "/api/bus-events", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no token: status = %d, want 401", rec.Code)
+	}
+	rec := do(t, h, "GET", "/api/bus-events", "secret")
+	if rec.Code != http.StatusOK || b.busSince != 0 || b.busLimit != defaultBusEvents {
+		t.Fatalf("status %d since %d limit %d", rec.Code, b.busSince, b.busLimit)
+	}
+	var page busevents.Page
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.NextSince != 5 || len(page.Events) != 1 {
+		t.Fatalf("page = %s (%v)", rec.Body, err)
+	}
+	do(t, h, "GET", "/api/bus-events?since=42&limit=999999", "secret")
+	if b.busSince != 42 || b.busLimit != maxBusEvents {
+		t.Errorf("since %d limit %d, want 42 and the cap", b.busSince, b.busLimit)
+	}
+	for _, q := range []string{"since=x", "since=-1", "limit=0", "limit=x"} {
+		if rec := do(t, h, "GET", "/api/bus-events?"+q, "secret"); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", q, rec.Code)
+		}
+	}
+	b.busOff = true
+	if rec := do(t, h, "GET", "/api/bus-events", "secret"); rec.Code != http.StatusNotFound {
+		t.Errorf("turned off: status = %d, want 404", rec.Code)
+	}
+}

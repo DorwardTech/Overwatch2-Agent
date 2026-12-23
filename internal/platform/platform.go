@@ -59,6 +59,14 @@ func DefaultPackIRBufferFile() string {
 	return inStateDir("pack-ir-buffer.json")
 }
 
+// DefaultBusEventsFile keeps the message bus events across restarts.
+func DefaultBusEventsFile() string {
+	if f := inDataDir("bus-events.json"); f != "" {
+		return f
+	}
+	return inStateDir("bus-events.json")
+}
+
 // DefaultLogFile is the agent's log file. Empty (log to the console) when no
 // data directory is known.
 func DefaultLogFile() string { return inDataDir("logs", "agent.log") }
