@@ -6,6 +6,18 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.15.1] — 2026-12-23
+
+The agent's log now shows what the live scoreboard is doing, to help with troubleshooting. Docker venues pull the 1.15.1 image; Windows venues run the 1.15.1 installer.
+
+### Added
+
+- **Scoreboard messages in the agent's log.** When the scoreboard is switched on, the log says which External slot the agent uses, when it connects, and when it gives the slot back after a game. If the slot is refused or the connection drops, the log says why and names the slot.
+
+### Notes
+
+- The agent connects to the scoreboard only during games, so between games the log shows just the slot it will use.
+
 ## [1.15.0] — 2026-12-23
 
 The agent now keeps what the game server announces during play, such as games starting, bases being hit and buttons being pressed, and shares it with Overwatch. There is nothing to set up. Docker venues pull the 1.15.0 image; Windows venues run the 1.15.0 installer.

@@ -1,10 +1,13 @@
 package scoreboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -173,4 +176,44 @@ func TestASilentScoreboardIsAFailure(t *testing.T) {
 	r.game.Store(true)
 	eventually(t, "a failure", func() bool { return strings.Contains(r.c.Status().Error, "sent no scoreboard") })
 	eventually(t, "the slot given back", func() bool { _, n := r.sim.Slots(); return n > 0 })
+}
+
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) has(s string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(l.b.String(), s)
+}
+
+// Someone at the venue reads the log to see whether the scoreboard is
+// connected, and on which slot.
+func TestTheLogSaysWhenItConnectsAndOnWhichSlot(t *testing.T) {
+	logged := &logBuffer{}
+	old := log.Writer()
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(old) })
+
+	r := start(t)
+	r.sim.Refuse(true)
+	r.sim.Show(snapshot())
+	eventually(t, "the slot named before any game", func() bool { return logged.has("on, using External slot 1") })
+	r.game.Store(true)
+	eventually(t, "the refusal", func() bool { return logged.has("External slot 1: the game server refused") })
+	if logged.has("connected to ") {
+		t.Error("said connected when the slot was refused")
+	}
+	r.sim.Refuse(false)
+	eventually(t, "the connection", func() bool { return logged.has("connected to " + r.sim.Addr() + " on External slot 1") })
+	r.game.Store(false)
+	eventually(t, "the slot given back", func() bool { return logged.has("External slot 1 given back") })
 }
