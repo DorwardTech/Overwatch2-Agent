@@ -217,6 +217,9 @@ type App struct {
 	mu              sync.Mutex           // guards fetchedGames + pendingFetch + givenUpFetch + queueSeq + finishHold + lastBusGame
 	resultsMu       sync.Mutex           // serialises O-Zone results-API access
 	cmdBusy         atomic.Bool          // single-flight for command processing
+	findRequests    chan findRequest     // find_pack requests for the poll loop, which owns the game server link (see findpack.go)
+	findBusy        atomic.Bool          // single-flight for find_pack requests, apart from cmdBusy: a long backfill must not hold them up
+	lit             map[int]*litPack     // packs this agent lit up, to put out again; the poll loop's own
 	deferLogged     map[int]string       // the reason each command was last logged deferred with (logDeferred)
 	collectBusy     atomic.Bool          // single-flight for a "collect from central" run
 	fetchBusy       atomic.Bool          // single-flight for a pending-results drain
@@ -294,6 +297,8 @@ func New(cfg config.Config) *App {
 		pendingFetch: map[int]*pendingGame{},
 		givenUpFetch: map[int]bool{},
 		failoverSem:  make(chan struct{}, maxFailoverPushes),
+		findRequests: make(chan findRequest),
+		lit:          map[int]*litPack{},
 		// Depth 1 is deliberate: the signal means "there is work", not "there
 		// are N items". A send that finds the slot full has nothing to add,
 		// because the receiver has not run yet and will see the new entry when
@@ -669,18 +674,46 @@ func (a *App) pollLoop(ctx context.Context, client *ozone.Client) {
 			a.enqueue(key, payload)
 			a.boardPushed = a.boardTaken
 		}
+		if err := a.putOut(client, time.Now(), false); err != nil {
+			a.ozLink.failed(err, time.Now())
+			log.Printf("[agent] find pack: %v (reconnecting)", err)
+			return false
+		}
 		return true
 	}
+
+	finds := time.NewTicker(findCheckInGame)
+	defer finds.Stop()
+	var lastFind time.Time
 
 	for {
 		select {
 		case <-ctx.Done():
+			// Nothing would put them out once the agent has gone.
+			_ = a.putOut(client, time.Now(), true)
 			return
+		case <-finds.C:
+			if a.cfg.CommandsEnabled && (a.inGame() || time.Since(lastFind) >= findCheckIdle) {
+				lastFind = time.Now()
+				go a.processFinds()
+			}
 		case <-timer.C:
 			if !poll() {
 				return
 			}
 			timer.Reset(a.nextPollInterval())
+		case req := <-a.findRequests:
+			result, err := a.lightPack(client, req)
+			req.done <- result
+			if err != nil {
+				a.ozLink.failed(err, time.Now())
+				log.Printf("[agent] find pack: %v (reconnecting)", err)
+				return
+			}
+			// Tell central at once what the pack looks like now: the next
+			// poll's push is sent whatever the telemetry interval says.
+			a.lastPushAt.Store(0)
+			timer.Reset(0)
 		}
 	}
 }
@@ -2365,6 +2398,9 @@ func (a *App) runCommand(c push.Command) (string, map[string]any) {
 			n = a.store.Count()
 		}
 		return "acked", map[string]any{"games": n}
+
+	case "find_pack":
+		return a.findPack(c.Payload)
 
 	case "cache_purge":
 		// Drop every cached game — the admin API's /purge. Local filesystem

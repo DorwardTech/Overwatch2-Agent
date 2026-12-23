@@ -1,10 +1,15 @@
 # Overwatch Site Agent
 
 Unattended per-venue daemon for [Overwatch](https://ow2.lasertag.net.au). It
-connects to the local O-Zone server's WebSocket API (TCP `12113`, read-only),
+connects to the local O-Zone server's WebSocket API (TCP `12113`),
 batches telemetry, and pushes it to the central Overwatch server over HTTPS with
 a per-site token. It buffers in memory when central is unreachable and replays on
 reconnect.
+
+It only reads from O-Zone, with one exception: when staff light up a pack from
+Overwatch, it selects that pack, and deselects it again when they turn it off,
+after five minutes or when the game ends. `ENABLE_COMMANDS=false` stops this,
+along with every other command from Overwatch.
 
 One agent runs per venue. It needs outbound HTTPS to the central server and LAN
 access to the O-Zone server — no inbound ports, except UDP `12106` for auto

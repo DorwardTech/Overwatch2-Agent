@@ -242,7 +242,17 @@ func (p *Pusher) get(endpoint string) (*http.Response, error) {
 // FetchCommands pulls pending commands for this site. A 404 (older central, or
 // the feature disabled) is treated as "no commands" rather than an error.
 func (p *Pusher) FetchCommands() ([]Command, error) {
-	req, err := http.NewRequest(http.MethodGet, p.commandsURL, nil)
+	return p.fetchCommands(p.commandsURL)
+}
+
+// FetchCommandsOf pulls only the queued commands of one type (central 1.68.0;
+// an older central sends them all).
+func (p *Pusher) FetchCommandsOf(kind string) ([]Command, error) {
+	return p.fetchCommands(p.commandsURL + "?type=" + url.QueryEscape(kind))
+}
+
+func (p *Pusher) fetchCommands(endpoint string) ([]Command, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}

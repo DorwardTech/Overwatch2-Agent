@@ -6,6 +6,20 @@ first.
 
 The Site Agent and Overwatch have their own version numbers.
 
+## [1.17.0] — 2026-12-23
+
+Staff can light up a player's vest from Overwatch. There is nothing to set up. Docker venues pull the 1.17.0 image; Windows venues run the 1.17.0 installer. Try it on a pack nobody is playing with first: it hasn't been used at a venue yet.
+
+### Added
+
+- **Light up a pack.** When somebody signed in to Overwatch taps a player on the scoreboard, or presses "Light up this pack" on the Live page, the agent has the game server select that pack. It works during a game and usually takes a few seconds.
+- **Packs turn off by themselves.** The agent turns a pack it lit off again after 5 minutes, when the game it was lit in ends, or when the agent is stopped. It never changes packs selected at the game server itself.
+
+### Notes
+
+- This is the first time the agent changes anything about packs. It still can't start, stop or change games.
+- To turn it off, set `ENABLE_COMMANDS=false`. That also stops Overwatch restarting the agent or re-fetching games.
+
 ## [1.16.0] — 2026-12-23
 
 The live scoreboard can now show which bases each player has destroyed and how many targets they have hit. There is nothing to set up. Docker venues pull the 1.16.0 image; Windows venues run the 1.16.0 installer.

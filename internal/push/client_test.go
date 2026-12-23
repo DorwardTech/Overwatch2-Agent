@@ -265,3 +265,16 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		t.Errorf("StatusCode = %d, want %d", httpErr.StatusCode, http.StatusFound)
 	}
 }
+
+func TestFetchCommandsOfAsksForOneType(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.String()
+		_, _ = w.Write([]byte(`{"commands":[{"id":3,"type":"find_pack","payload":{"pack":7,"on":true}}]}`))
+	}))
+	defer srv.Close()
+	cmds, err := New(srv.URL+"/api/agent/ingest", "t").FetchCommandsOf("find_pack")
+	if err != nil || len(cmds) != 1 || cmds[0].Type != "find_pack" || got != "/api/agent/commands?type=find_pack" {
+		t.Fatalf("%v %v %q", cmds, err, got)
+	}
+}
